@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: WildMapsData
+## Notes: Optional map art pack for WildMaps: Palimpsest terrain and interiors, Bastian's Modern, Pencil and Parchment maps, XPresso dungeon floors, and Terracarta parchment textures.
+## Version: 1.0.0
+## Category: Map
+## DefaultState: enabled
+
+data\palimpsest_terrain.lua
+data\palimpsest_interiors.lua
+data\bastian.lua
+data\xpresso.lua
+data\terracarta.lua
+data\denomap.lua

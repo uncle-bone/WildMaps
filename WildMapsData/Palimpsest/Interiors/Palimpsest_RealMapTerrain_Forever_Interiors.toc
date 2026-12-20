@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: RealMapTerrain Forever Interiors
+## Notes: Caves, mines and building interiors for WoW Forever, drawn on the zone map one floor at a time. Needs Palimpsest 0.16.0 or newer: older versions draw every floor at once, and the continent maps' floors whether that setting is on or not.
+## Author: Vhugger
+## Version: 0.8.1
+## Category: Map
+## IconTexture: Interface\AddOns\Palimpsest_RealMapTerrain_Forever_Interiors\icon
+## X-License: MIT
+## OptionalDeps: Palimpsest
+
+pack.lua
+0\level.lua
+1\level.lua
+2\level.lua

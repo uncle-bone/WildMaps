@@ -1,0 +1,16 @@
+## Interface: 16001
+## Title: RealMapTerrain Forever
+## Notes: Real minimap terrain for WoW Forever, aka satellite view.
+## Author: Vhugger
+## Version: 1.1.0
+## Category: Map
+## IconTexture: Interface\AddOns\Palimpsest_RealMapTerrain_Forever\icon
+## X-License: MIT
+## OptionalDeps: Palimpsest
+
+pack.lua
+0\level.lua
+1\level.lua
+2\level.lua
+3\level.lua
+4\level.lua

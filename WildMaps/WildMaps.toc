@@ -1,0 +1,97 @@
+## Interface: 16001
+## Title: WildMaps
+## Notes: A world map of your own: Terrain, Painted and Nintendo 3D map looks, with quest areas and markers, Questie and addon pins, Polestar routes, and every dungeon, raid and town service. /wildmaps
+## Version: 1.4.0
+## Category: Map
+## OptionalDeps: AzerothCompendium, WildMapsData
+## DefaultState: enabled
+## SavedVariables: MAUTTAB
+## SavedVariablesPerCharacter: MAUTTABPC
+## IconTexture: Interface\AddOns\WildMaps\Media\Logo
+
+libs\D4Lib\D4Lib.xml
+shared\InstanceMap\instance_pos.lua
+shared\InstanceMap\instance_pos_data.lua
+shared\InstancePins\instance_pins.lua
+shared\InstanceMap\instance_map.lua
+
+locale\enUS.lua
+locale\deDE.lua
+locale\esES.lua
+locale\esMX.lua
+locale\frFR.lua
+locale\itIT.lua
+locale\koKR.lua
+locale\ptBR.lua
+locale\ruRU.lua
+locale\zhCN.lua
+locale\zhTW.lua
+locale\names.lua
+
+profiler.lua
+flavor.lua
+data\classic\instances.lua
+data\classic\instanceminimap.lua
+data\forever\instances.lua
+data\classic\transports.lua
+data\forever\transports.lua
+core.lua
+pinvisibility.lua
+api.lua
+comm.lua
+pins.lua
+transports.lua
+areapois.lua
+data\forever\towns.lua
+convergences_wowhead.lua
+convergences.lua
+data\forever\librarybooks.lua
+librarybooks.lua
+professionlocations.lua
+darkmoonfaire.lua
+discovery.lua
+gathernodes.lua
+questturnins.lua
+data\forever\questgivers.lua
+questgivers.lua
+questitems.lua
+questnameplates.lua
+guildmembers.lua
+friendmembers.lua
+communitymembers.lua
+partymembers.lua
+custommarkers.lua
+legacyprogress.lua
+zonelevels.lua
+shared\InstancePins\instance_map_pins.lua
+shared\InstancePins\instance_pin_info.lua
+instancepinrows.lua
+rarealert.lua
+instancemap.lua
+instanceminimap.lua
+mapframe.lua
+editmode.lua
+widgets.lua
+mapmenu.lua
+simpleframe.lua
+coords.lua
+battlefieldmap.lua
+reveal.lua
+data\forever\revealdata.lua
+discoveryareas.lua
+data\forever\discoveryareas.lua
+data\forever\zonemasks.lua
+zonedetail.lua
+data\waybound.lua
+waybound.lua
+worldstyles.lua
+data\forever\minimaptiles.lua
+data\forever\minimapcaves.lua
+data\forever\minimapbuildings.lua
+data\forever\minimaplod.lua
+data\forever\minimapcoarse.lua
+data\forever\extraart.lua
+citylabels.lua
+debug.lua
+importexport.lua
+settings.lua
