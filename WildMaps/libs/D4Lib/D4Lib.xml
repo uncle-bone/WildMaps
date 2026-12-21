@@ -33,9 +33,7 @@
 
 <Script file="D4Versions.lua"/>
 
-<Script file="D4Errors.lua"/>
-
-<Script file="D4ErrorsUI.lua"/>
+<!-- WildMaps: D4KiR error log removed -->
 
 <Script file="D4Realms.lua"/>
 
