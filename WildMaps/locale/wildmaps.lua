@@ -1,4 +1,5 @@
 -- WildMaps custom translations. Kept separate from upstream locale files so syncs do not remove them.
+local _, WildMaps = ...
 WildMaps:AddTrans("enUS", "LID_MAPSTYLEWAYBOUND", "Nintendo 3D")
 WildMaps:AddTrans("enUS", "LID_MAPSTYLEWAYBOUNDSHORT", "Waybound Map 3D world map. Uses Waybound_Map if installed.")
 WildMaps:AddTrans("enUS", "LID_MAPSTYLEPALIMPSEST", "Palimpsest terrain")
