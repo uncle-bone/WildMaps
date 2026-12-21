@@ -802,6 +802,7 @@ function QTL.OnQuestDataLoadResult(questID, success)
 
 	if questID ~= nil then questTagIDCache[questID] = nil end
 	if WildMaps.OnQuestMetadataLoaded ~= nil then WildMaps:OnQuestMetadataLoaded(questID) end
+	if WildMaps.OnIgnoredQuestTitleLoaded ~= nil then WildMaps:OnIgnoredQuestTitleLoaded(questID) end
 
 	local matched = false
 	for _, entry in pairs(QTL.tooltips) do
