@@ -10,7 +10,7 @@ Install one of these addon folders in your `Interface/AddOns` folder. Do not ins
 
 ### 1. WildMaps (required)
 
-- [WildMaps 1.4.2](https://github.com/uncle-bone/WildMaps/releases/latest/download/WildMaps-1.4.2.zip)
+- [WildMaps 1.4.3](https://github.com/uncle-bone/WildMaps/releases/latest/download/WildMaps-1.4.3.zip)
 
 This is the stable release of the WildMaps addon. It includes the Nintendo 3D map style.
 
