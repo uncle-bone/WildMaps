@@ -1046,7 +1046,10 @@ function D4:CreateInstanceMap(provider)
             end
         end
 
-        if wing == nil and D4.IsInstancePositionInArt ~= nil then
+        if wing == nil and D4.FindBestInstanceLevelForPosition ~= nil then
+            local bestLevel = D4:FindBestInstanceLevelForPosition(levels, 0.02)
+            if bestLevel ~= nil then wing = LevelGroup(bestLevel) end
+        elseif wing == nil and D4.IsInstancePositionInArt ~= nil then
             for _, level in ipairs(levels) do
                 if D4:IsInstancePositionInArt(level.file, 0.02) then
                     wing = LevelGroup(level)
@@ -1062,7 +1065,10 @@ function D4:CreateInstanceMap(provider)
             if LevelGroup(level) == wing then tinsert(out, level) end
         end
 
-        if cached ~= nil and cached.group ~= wing then selected[instanceMapID] = nil end
+        if cached ~= nil and cached.group ~= wing then
+            selected[instanceMapID] = nil
+            if D4.ResetInstanceAutoFloor ~= nil then D4:ResetInstanceAutoFloor(autoFloor) end
+        end
         wingCache[instanceMapID] = {
             ["group"] = wing,
             ["source"] = levels,
@@ -1760,7 +1766,8 @@ function D4:CreateInstanceMap(provider)
 
     local function ShowOverlayMenu(owner, entries)
         if entries == nil or #entries == 0 then return end
-        if D4.IsGamepadUI ~= nil and D4:IsGamepadUI() and D4.ShowCustomContextMenu ~= nil then
+        local useCustom = (D4.ShouldUseCustomContextMenu ~= nil and D4:ShouldUseCustomContextMenu()) or (D4.IsGamepadUI ~= nil and D4:IsGamepadUI()) or (D4.IsForever ~= nil and D4:IsForever())
+        if useCustom and D4.ShowCustomContextMenu ~= nil then
             D4:ShowCustomContextMenu(owner, entries)
             return
         end

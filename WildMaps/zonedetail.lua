@@ -1,11 +1,19 @@
 local _, WildMaps = ...
 local WORLD = 947
+local ZEPHRAS = 2521
 local CONTINENTS = {1414, 1415, 1945}
 local SPACE_OF = {
 	[1414] = WORLD,
 	[1415] = WORLD,
 	[1945] = 1945
 }
+local STANDALONE_ZONES = {
+	[ZEPHRAS] = true
+}
+if WildMaps.GetFlavor ~= nil and WildMaps:GetFlavor() == "forever" then
+	tinsert(CONTINENTS, ZEPHRAS)
+	SPACE_OF[ZEPHRAS] = ZEPHRAS
+end
 local MODE_OFF = "OFF"
 local MODE_AREAS = "AREAS"
 local MODE_FULL = "FULL"
@@ -462,9 +470,10 @@ local function DrawZone(continentID, continentRect, mapID, mode, width, height)
 	zone.frame:ClearAllPoints()
 	zone.frame:SetPoint("TOPLEFT", container, "TOPLEFT", left * width, -top * height)
 	zone.frame:SetSize(frameWidth, frameHeight)
+	local standalone = mapID == continentID and STANDALONE_ZONES[mapID] == true
 	local highlight = false
-	local artMask = mode == MODE_FULL and GetArtMask(mapID)
-	if mode == MODE_FULL and (not artMask or HIGHLIGHT_CLIP[mapID]) then
+	local artMask = not standalone and mode == MODE_FULL and GetArtMask(mapID)
+	if not standalone and mode == MODE_FULL and (not artMask or HIGHLIGHT_CLIP[mapID]) then
 		local l, r, t, b = C_Map.GetMapRectOnMap(mapID, continentID)
 		if l ~= nil and r > l and b > t then highlight = GetHighlight(continentID, mapID, l, r, t, b) end
 	end
@@ -892,7 +901,7 @@ function WildMaps:GetZoneDetailSpaceRect(mapID)
 end
 
 function WildMaps:GetZoneDetailSpace(mapID)
-	return GetSpace(mapID) or WORLD
+	return GetSpace(mapID) or (mapID == nil and container ~= nil and container.space) or WORLD
 end
 
 function WildMaps:GetZoneDetailContinent(mapID)
@@ -1712,16 +1721,20 @@ local function Build(mode, space)
 
 		if continentRect and mode == MODE_FULL then
 			base.DrawExtraArt(continentID)
-			local children = C_Map.GetMapChildrenInfo(continentID, Enum.UIMapType.Zone, false)
-			if children ~= nil then
-				for _, info in ipairs(children) do
-					DrawZone(continentID, continentRect, info.mapID, mode, refWidth, refHeight)
+			if STANDALONE_ZONES[continentID] then
+				DrawZone(continentID, continentRect, continentID, mode, refWidth, refHeight)
+			else
+				local children = C_Map.GetMapChildrenInfo(continentID, Enum.UIMapType.Zone, false)
+				if children ~= nil then
+					for _, info in ipairs(children) do
+						DrawZone(continentID, continentRect, info.mapID, mode, refWidth, refHeight)
+					end
 				end
-			end
 
-			local all = C_Map.GetMapChildrenInfo(continentID, Enum.UIMapType.Zone, true)
-			for _, info in ipairs(all or {}) do
-				if not HasArt(info.mapID) then DrawCity(info.mapID, refWidth, refHeight) end
+				local all = C_Map.GetMapChildrenInfo(continentID, Enum.UIMapType.Zone, true)
+				for _, info in ipairs(all or {}) do
+					if not HasArt(info.mapID) then DrawCity(info.mapID, refWidth, refHeight) end
+				end
 			end
 		end
 
@@ -1916,7 +1929,7 @@ function base.fade.Targets()
 	local spaceFill = fade.Fill(space, space, hostLeft, hostRight, hostTop, hostBottom, viewWidth, viewHeight) or 1
 	local continentFill = continentID and fade.Fill(space, continentID, hostLeft, hostRight, hostTop, hostBottom, viewWidth, viewHeight) or spaceFill
 	local continent = space == WORLD and fade.Smooth(spaceFill, fade.continentRange) or 1
-	local detail = fade.Smooth(continentFill, fade.detailRange)
+	local detail = STANDALONE_ZONES[space] and 1 or fade.Smooth(continentFill, fade.detailRange)
 
 	return math.floor(detail * fade.round + 0.5) / fade.round, math.floor(continent * fade.round + 0.5) / fade.round
 end
@@ -1952,6 +1965,7 @@ function base.fade.Apply()
 	end
 
 	if continentShown ~= (fade.continent > 0) and base.shown ~= nil then ShowBase(base.shown) end
+	if base.UpdateWorldShortcut ~= nil then base.UpdateWorldShortcut() end
 end
 
 function base.fade.Update()
@@ -2033,6 +2047,7 @@ end
 function WildMaps:UpdateZoneDetailView()
 	if container == nil or MinimapLayer.frame == nil then return end
 	base.fade.Update()
+	base.UpdateWorldShortcut()
 	MinimapLayer.Update()
 	MinimapLayer.UpdateCityDetail(true)
 	SyncBlizzardArt()
@@ -2048,6 +2063,7 @@ function WildMaps:RefreshZoneDetail()
 	Update(true)
 	if container ~= nil then MinimapLayer.UpdateCityDetail(true) end
 	SyncBlizzardArt()
+	base.UpdateWorldShortcut()
 	if WildMaps.UpdateCityLabels ~= nil then WildMaps:UpdateCityLabels(true) end
 	if WildMaps.UpdateWaybound ~= nil then WildMaps:UpdateWaybound() end
 end
@@ -2057,7 +2073,8 @@ MinimapLayer = {
 	instances = {
 		[1414] = 1,
 		[1415] = 0,
-		[1945] = 530
+		[1945] = 530,
+		[ZEPHRAS] = 2991
 	},
 	data = {},
 	parsed = {},
@@ -2859,6 +2876,8 @@ function MinimapLayer.UpdateExploration(host)
 		if entry and entry.drawn and (container.built == MODE_FULL or host == WORLD or GetContinent(host) == continentID) then
 			if singleZone then
 				if GetContinent(host) == continentID then MinimapLayer.CollectExploration(continentID, host, usedMasks) end
+			elseif STANDALONE_ZONES[continentID] then
+				MinimapLayer.CollectExploration(continentID, continentID, usedMasks)
 			else
 				for _, info in ipairs(C_Map.GetMapChildrenInfo(continentID, Enum.UIMapType.Zone, false) or {}) do
 					MinimapLayer.CollectExploration(continentID, info.mapID, usedMasks)
@@ -3781,6 +3800,151 @@ function base.UpdateHover()
 	texture:Show()
 end
 
+function base.ClearWorldShortcutHover(btn, refresh)
+	if btn == nil then return end
+	local wasHovered = btn.hovered == true
+	btn.hovered = false
+	if GameTooltip ~= nil and GameTooltip:IsOwned(btn) then GameTooltip:Hide() end
+	if refresh and wasHovered and WildMaps.RefreshZoneInfo ~= nil then WildMaps:RefreshZoneInfo() end
+end
+
+function base.EnsureWorldShortcut()
+	if base.worldShortcut ~= nil then return base.worldShortcut end
+	if WildMaps.GetFlavor == nil or WildMaps:GetFlavor() ~= "forever" or WildMaps.WORLDARTZEPHRAS == nil then return nil end
+	if WorldMapFrame == nil or WorldMapFrame.ScrollContainer == nil or WorldMapFrame.ScrollContainer.Child == nil then return nil end
+	if C_Map == nil or C_Map.GetMapInfo == nil or C_Map.GetMapInfo(ZEPHRAS) == nil then return nil end
+	local child = WorldMapFrame.ScrollContainer.Child
+	local btn = CreateFrame("Button", nil, child)
+	if WildMaps.RegisterOwnCanvasFrame ~= nil then WildMaps:RegisterOwnCanvasFrame(btn) end
+	btn.mapID = ZEPHRAS
+	btn.u = 0.476
+	btn.v = 0.242
+	btn.sizeRatio = 116 / 668
+	btn.wheelEnabled = false
+	btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	btn:EnableMouseWheel(false)
+	local icon = btn:CreateTexture(nil, "ARTWORK")
+	icon:SetAllPoints(btn)
+	icon:SetTexture(WildMaps.WORLDARTZEPHRAS, "CLAMP", "CLAMP", "TRILINEAR")
+	btn.icon = icon
+	local highlight = btn:CreateTexture(nil, "HIGHLIGHT")
+	highlight:SetAllPoints(btn)
+	highlight:SetTexture(WildMaps.WORLDARTZEPHRAS, "CLAMP", "CLAMP", "TRILINEAR")
+	highlight:SetBlendMode("ADD")
+	highlight:SetVertexColor(1, 0.9, 0.55, 0.42)
+	btn.highlight = highlight
+	btn:SetScript("OnEnter", function(sel)
+		sel.hovered = true
+		if WildMaps.RefreshZoneInfo ~= nil then WildMaps:RefreshZoneInfo() end
+		if GameTooltip ~= nil then
+			local info = C_Map.GetMapInfo(sel.mapID)
+			local title = info and info.name or "Zephras Isle"
+			GameTooltip:SetOwner(sel, "ANCHOR_RIGHT")
+			GameTooltip:SetText(title, 1, 0.82, 0)
+			if WildMaps.GetZoneLevelRangeText ~= nil then
+				local lvl = WildMaps:GetZoneLevelRangeText(sel.mapID)
+				if lvl ~= nil and lvl ~= "" then GameTooltip:AddLine(lvl, 1, 1, 1) end
+			end
+			if WildMaps.Trans ~= nil then GameTooltip:AddLine(WildMaps:Trans("LID_CLICKTOOPENMAP"), 0.5, 1, 0.5) end
+			GameTooltip:Show()
+		end
+	end)
+	btn:SetScript("OnLeave", function(sel) base.ClearWorldShortcutHover(sel, true) end)
+	btn:SetScript("OnMouseWheel", function(_, delta)
+		if WildMaps.ForwardWorldMapWheel ~= nil then WildMaps:ForwardWorldMapWheel(delta) end
+	end)
+	btn:SetScript("OnClick", function(sel, button)
+		if InCombatLockdown ~= nil and InCombatLockdown() then return end
+		if WildMaps.IsInstanceMapShown ~= nil and WildMaps:IsInstanceMapShown() then return end
+		if button == "LeftButton" then
+			if IsControlKeyDown ~= nil and IsControlKeyDown() then return end
+			base.ClearWorldShortcutHover(sel, false)
+			if WildMaps.SetWorldMapID ~= nil then WildMaps:SetWorldMapID(sel.mapID) end
+		elseif button == "RightButton" then
+			local parentSource = WorldMapFrame ~= nil and WorldMapFrame:GetMapID() or WORLD
+			local info = C_Map.GetMapInfo(parentSource)
+			if info ~= nil and info.parentMapID ~= nil and info.parentMapID > 0 and WildMaps.SetWorldMapID ~= nil then WildMaps:SetWorldMapID(info.parentMapID) end
+		end
+	end)
+	btn:SetScript("OnHide", function(sel) base.ClearWorldShortcutHover(sel, true) end)
+	btn:Hide()
+	base.worldShortcut = btn
+
+	return btn
+end
+
+function base.UpdateWorldShortcut()
+	local btn = base.EnsureWorldShortcut()
+	if btn == nil then return end
+	if WorldMapFrame == nil or not WorldMapFrame:IsShown() or (WildMaps.IsModuleEnabled ~= nil and not WildMaps:IsModuleEnabled("MAPWINDOW")) or (WildMaps.IsInstanceMapShown ~= nil and WildMaps:IsInstanceMapShown()) then
+		if btn:IsShown() then btn:Hide() end
+
+		return
+	end
+
+	local child = WorldMapFrame.ScrollContainer and WorldMapFrame.ScrollContainer.Child
+	local width, height = child and child:GetWidth(), child and child:GetHeight()
+	if width == nil or width <= 0 or height == nil or height <= 0 then
+		if btn:IsShown() then btn:Hide() end
+
+		return
+	end
+
+	local host = WorldMapFrame:GetMapID()
+	local fullWorld = container ~= nil and container:IsShown() and container.built == MODE_FULL and container.space == WORLD
+	local left, right, top, bottom, alpha
+	if fullWorld then
+		left, right, top, bottom = DrawnRect(width, height, GetSpaceRect(host))
+		alpha = 1 - (base.fade.continent or 0)
+	elseif host == WORLD then
+		left, right, top, bottom = 0, 1, 0, 1
+		alpha = 1
+	end
+
+	if left == nil or right <= left or bottom <= top or alpha == nil or alpha <= 0.02 then
+		if btn:IsShown() then btn:Hide() end
+
+		return
+	end
+
+	local cx = (left + btn.u * (right - left)) * width
+	local cy = (top + btn.v * (bottom - top)) * height
+	local size = btn.sizeRatio * (bottom - top) * height
+	local level = child:GetFrameLevel() + FRAME_LEVEL_OFFSET + 12
+	if container ~= nil and container:IsShown() then level = math.max(level, container:GetFrameLevel() + 12) end
+	if btn.lastX ~= cx or btn.lastY ~= cy or btn.lastSize ~= size then
+		btn.lastX, btn.lastY, btn.lastSize = cx, cy, size
+		btn:SetSize(size, size)
+		btn:SetHitRectInsets(size * 0.14, size * 0.14, size * 0.08, size * 0.08)
+		btn:ClearAllPoints()
+		btn:SetPoint("CENTER", child, "TOPLEFT", cx, -cy)
+	end
+
+	if btn:GetFrameLevel() ~= level then btn:SetFrameLevel(level) end
+	btn:SetAlpha(alpha)
+	local wantMouse = alpha >= 0.25
+	local wantWheel = wantMouse and WildMaps.IsOneMap ~= nil and WildMaps:IsOneMap() == true
+	if btn.mouseEnabled ~= wantMouse then
+		btn.mouseEnabled = wantMouse
+		btn:EnableMouse(wantMouse)
+		if not wantMouse then base.ClearWorldShortcutHover(btn, true) end
+	end
+
+	if btn.wheelEnabled ~= wantWheel then
+		btn.wheelEnabled = wantWheel
+		btn:EnableMouseWheel(wantWheel)
+	end
+
+	if not btn:IsShown() then btn:Show() end
+end
+
+function WildMaps:GetHoveredWorldShortcutMapID()
+	local shortcut = base.worldShortcut
+	if shortcut ~= nil and shortcut.hovered and shortcut:IsShown() then return shortcut.mapID end
+
+	return nil
+end
+
 base.viewWatch = {state = {}, recheck = 1.0}
 function base.ViewChanged()
 	local watch = base.viewWatch
@@ -3788,7 +3952,7 @@ function base.ViewChanged()
 	local now = GetTime()
 	local x, y = WildMaps:GetCanvasScroll(scroll)
 	local width, height = scroll:GetSize()
-	local changed = base.Changed(watch.state, WorldMapFrame:GetMapID(), WildMaps:GetCanvasScale(scroll) or 0, x or 0, y or 0, width or 0, height or 0, container ~= nil and container:IsShown() or false, container ~= nil and container.signature or false, container ~= nil and container.built or false)
+	local changed = base.Changed(watch.state, WorldMapFrame:GetMapID(), WildMaps:GetCanvasScale(scroll) or 0, x or 0, y or 0, width or 0, height or 0, container ~= nil and container:IsShown() or false, container ~= nil and container.signature or false, container ~= nil and container.built or false, WildMaps.IsInstanceMapShown ~= nil and WildMaps:IsInstanceMapShown() or false)
 	if changed then
 		watch.lastRun = now
 
@@ -3819,6 +3983,7 @@ local function Install()
 		Update(false)
 		if not WildMaps.zoneSwitching then MinimapLayer.UpdateCityDetail(true) end
 		SyncBlizzardArt()
+		base.UpdateWorldShortcut()
 		if WildMaps.UpdateCityLabels ~= nil then WildMaps:UpdateCityLabels() end
 	end
 
@@ -3882,6 +4047,7 @@ local function Install()
 
 	WorldMapFrame:HookScript("OnShow", WildMaps.Profile("zonedetail Refresh", Refresh))
 	WorldMapFrame:HookScript("OnHide", function()
+		base.UpdateWorldShortcut()
 		if WildMaps.UpdateCityLabels ~= nil then WildMaps:UpdateCityLabels(true) end
 		if WildMaps.UpdateWaybound ~= nil then WildMaps:UpdateWaybound() end
 	end)
@@ -3893,6 +4059,7 @@ local function Install()
 			local viewChanged, recheckDue = base.ViewChanged()
 			if viewChanged or MinimapLayer.waitSince ~= nil then
 				base.fade.Update()
+				base.UpdateWorldShortcut()
 				MinimapLayer.Update()
 				MinimapLayer.UpdateCityDetail()
 				if WildMaps.UpdateCityLabels ~= nil then WildMaps:UpdateCityLabels() end

@@ -219,6 +219,11 @@ function ZoneInfo.GetZoneName(zoneID)
 end
 
 function ZoneInfo.GetZoneID(mapID, x, y)
+	if WildMaps.GetHoveredWorldShortcutMapID ~= nil then
+		local shortcutID = WildMaps:GetHoveredWorldShortcutMapID()
+		if shortcutID ~= nil then return shortcutID end
+	end
+
 	local container = WorldMapFrame.ScrollContainer
 	if container == nil or not container:IsMouseOver() or WorldMapFrame.GetNormalizedCursorPosition == nil or C_Map.GetMapInfoAtPosition == nil then return mapID end
 	if x == nil or y == nil then x, y = ZoneInfo.CursorPosition() end
@@ -259,6 +264,14 @@ function ZoneInfo.GetTitle(zoneID, levelsOn)
 	ZoneInfo.titleCache[zoneID] = title
 
 	return title
+end
+
+function WildMaps:GetZoneLevelRangeText(zoneID)
+	if zoneID == nil then return nil end
+	local levels = zoneLevels[zoneID] or ZoneInfo.GetBlizzardLevels(zoneID)
+	if levels == nil then return nil end
+
+	return FormatLevels(levels)
 end
 
 function ZoneInfo.FindAreaName(mapID, zoneID, x, y)
@@ -462,7 +475,8 @@ function ZoneInfo.Update()
 	quick.cursorX, quick.cursorY, quick.mapID, quick.label, quick.name, quick.time = cursorX, cursorY, mapID, labelInfo, labelName, now
 	local x, y = ZoneInfo.CursorPosition()
 	local modOn = WildMaps.IsModuleEnabled == nil or WildMaps:IsModuleEnabled("MAPWINDOW")
-	local changed = ZoneInfo.Changed(mapID, container ~= nil and container:IsMouseOver(), x, y, labelInfo or false, labelName or false, WildMaps.IsMapEditMode ~= nil and WildMaps:IsMapEditMode() or false, modOn and WildMaps:GetConfig("ZONELEVELS", true), modOn and WildMaps:GetConfig("ZONERECLEVELS", true), modOn and WildMaps:GetConfig("FISHINGLEVELS", true), modOn and WildMaps:GetConfig("LEGACYPROGRESS", true), WildMaps.GetLegacyProgressVersion ~= nil and WildMaps:GetLegacyProgressVersion() or 0)
+	local shortcutID = WildMaps.GetHoveredWorldShortcutMapID ~= nil and WildMaps:GetHoveredWorldShortcutMapID() or false
+	local changed = ZoneInfo.Changed(mapID, container ~= nil and container:IsMouseOver(), x, y, shortcutID, labelInfo or false, labelName or false, WildMaps.IsMapEditMode ~= nil and WildMaps:IsMapEditMode() or false, modOn and WildMaps:GetConfig("ZONELEVELS", true), modOn and WildMaps:GetConfig("ZONERECLEVELS", true), modOn and WildMaps:GetConfig("FISHINGLEVELS", true), modOn and WildMaps:GetConfig("LEGACYPROGRESS", true), WildMaps.GetLegacyProgressVersion ~= nil and WildMaps:GetLegacyProgressVersion() or 0)
 	if not changed and ZoneInfo.key ~= nil then return end
 	local title, body = ZoneInfo.GetLabelContent()
 	local zoneID = nil

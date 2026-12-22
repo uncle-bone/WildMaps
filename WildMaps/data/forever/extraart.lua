@@ -20,3 +20,4 @@ WildMaps.WORLDARTEDITS = {
 	[8023306] = "Interface\\AddOns\\WildMaps\\media\\worldart\\8023306",
 	[8023307] = "Interface\\AddOns\\WildMaps\\media\\worldart\\8023307",
 }
+WildMaps.WORLDARTZEPHRAS = "Interface\\AddOns\\WildMaps\\media\\worldart\\zephras_isle"

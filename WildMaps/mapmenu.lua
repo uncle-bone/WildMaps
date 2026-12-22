@@ -247,7 +247,7 @@ function MapMenu.PrepareCustomEntries(entries)
 end
 
 function WildMaps:ShowEntryMenu(owner, entries)
-	if WildMaps:IsGamepadUI() then
+	if WildMaps:IsGamepadUI() or WildMaps:IsForever() then
 		MapMenu.PrepareCustomEntries(entries)
 		WildMaps:ShowCustomContextMenu(owner, entries)
 
