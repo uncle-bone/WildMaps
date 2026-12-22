@@ -16,7 +16,7 @@ WildMaps:AddTrans("ruRU", "LID_AREAPOIS", "Поселения и столицы"
 WildMaps:AddTrans("ruRU", "LID_AZEROTHMAP", "Карта мира")
 WildMaps:AddTrans("ruRU", "LID_BATTLEFIELDMAP", "Карта зоны (Shift+M)")
 WildMaps:AddTrans("ruRU", "LID_BATTLEFIELDMAPFADE", "Делать карту зоны прозрачной при движении (видна при наведении мыши)")
-WildMaps:AddTrans("ruRU", "LID_BATTLEFIELDMAPSCALE", "Масштабировать карту зоны (уголок справа внизу, 50% - 300%, только если не закреплена)")
+WildMaps:AddTrans("ruRU", "LID_BATTLEFIELDMAPSCALE", "Масштабировать карту зоны (уголок справа внизу, 50% - 300%)")
 WildMaps:AddTrans("ruRU", "LID_BOSSDRAGONS", "Драконы боссов")
 WildMaps:AddTrans("ruRU", "LID_BOSSDRAGONSDESC", "Показывает золотую рамку с драконом вокруг элитных боссов в списках боссов, на картах подземелий и в трекере подземелий. Общая настройка для AzerothCompendium и WildMaps.")
 WildMaps:AddTrans("ruRU", "LID_BOSSPINSCALE", "Метки боссов: %d%%")

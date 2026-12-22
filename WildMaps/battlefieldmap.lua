@@ -16,10 +16,6 @@ local function Enabled()
 	return type(MAUTTAB) ~= "table" or MAUTTAB["BATTLEFIELDMAPSCALE"] ~= false
 end
 
-local function IsLocked()
-	return type(BattlefieldMapOptions) == "table" and BattlefieldMapOptions.locked == true
-end
-
 local function CheckForeign()
 	if not foreign and math.abs(frame:GetScale() - lastScale) > SCALE_EPSILON then foreign = true end
 	if foreign then grip:Hide() end
@@ -59,7 +55,7 @@ local function SetScale(value)
 end
 
 local function UpdateGrip()
-	if foreign or not Enabled() or IsLocked() then
+	if foreign or not Enabled() then
 		grip:Hide()
 
 		return

@@ -358,7 +358,7 @@ function Preset.Apply(entry, overrides)
 	end
 
 	local useSimple = overrides and overrides.simple ~= nil and overrides.simple or entry.simple
-	if useSimple ~= nil and WildMaps.IsSimpleMapFrameAvailable and WildMaps:IsSimpleMapFrameAvailable() and not WildMaps:IsSimpleMapFrameByLeatrix() and not WildMaps:IsSimpleMapFrameByEllesmere() then
+	if useSimple ~= nil and WildMaps.IsSimpleMapFrameAvailable and WildMaps:IsSimpleMapFrameAvailable() then
 		WildMaps:SetMapOption("WORLDMAPSIMPLE", useSimple == true, function() WildMaps:RefreshSimpleMapFrame() end)
 	end
 
@@ -410,7 +410,6 @@ function Preset.CreateWizard()
 		["presetKey"] = "ONEMAP",
 	}
 	local simpleAvail = WildMaps.IsSimpleMapFrameAvailable and WildMaps:IsSimpleMapFrameAvailable()
-	local simpleExt = simpleAvail and (WildMaps:IsSimpleMapFrameByLeatrix() and WildMaps:Trans("LID_REVEALLEATRIX") or WildMaps:IsSimpleMapFrameByEllesmere() and "EllesmereUI") or nil
 	local modeGroup, frameGroup, styleGroup, presetGroup
 	local editPreviewTitle, editPreviewDesc
 
@@ -418,7 +417,7 @@ function Preset.CreateWizard()
 		local entry = Preset.FindByKey(state.presetKey)
 		local overrides = {
 			["oneMap"] = state.oneMap == true,
-			["simple"] = simpleAvail and not simpleExt and (state.simple == true) or nil,
+			["simple"] = simpleAvail and (state.simple == true) or nil,
 			["mapStyle"] = not simpleAvail and state.mapStyle or nil,
 		}
 		Preset.Apply(entry, overrides)
@@ -480,16 +479,12 @@ function Preset.CreateWizard()
 									["label"] = "LID_MAPFRAMESTANDARD",
 									["desc"] = "LID_MAPFRAMESTANDARDDESC",
 									["texture"] = PREVIEW_DIR .. "frame_standard.blp",
-									["disabled"] = simpleExt ~= nil,
-									["disabledText"] = simpleExt,
 								},
 								{
 									["value"] = "SIMPLE",
 									["label"] = "LID_MAPFRAMESIMPLE",
 									["desc"] = "LID_MAPFRAMESIMPLEDESC",
 									["texture"] = PREVIEW_DIR .. "frame_simple.blp",
-									["disabled"] = simpleExt ~= nil,
-									["disabledText"] = simpleExt,
 								},
 							},
 							["func"] = function(val) state.simple = val == "SIMPLE" end,
@@ -1150,6 +1145,11 @@ function WildMaps:InitSetting()
 		["setCollapsed"] = function(key, collapsed) SetCollapsed(key, collapsed) end,
 		["title"] = format("|T%d:16:16:0:0|t WildMaps v%s", ICON, WildMaps:GetAddonVersion())
 	})
+	if maset.RemoveSideTab ~= nil then
+		for _, id in ipairs({"diagnostics", "discord", "addons"}) do
+			maset:RemoveSideTab(id)
+		end
+	end
 
 	MAUTTAB.WHATSNEW = MAUTTAB.WHATSNEW or {}
 	if type(MAUTTAB.WHATSNEW.seen) == "table" then
@@ -1193,9 +1193,6 @@ function WildMaps:InitSetting()
 
 	local wheelZoomAvailable = WildMaps.IsWorldMapWheelZoomAvailable and WildMaps:IsWorldMapWheelZoomAvailable()
 	local simpleAvail = WildMaps.IsSimpleMapFrameAvailable and WildMaps:IsSimpleMapFrameAvailable()
-	local simpleByLeatrix = simpleAvail and WildMaps:IsSimpleMapFrameByLeatrix()
-	local simpleByEllesmere = simpleAvail and WildMaps:IsSimpleMapFrameByEllesmere()
-	local simpleExt = simpleByLeatrix and WildMaps:Trans("LID_REVEALLEATRIX") or simpleByEllesmere and "EllesmereUI" or nil
 
 	AddCategory("APPEARANCE", 1, "LID_APPEARANCE", ADDED_1202, "LID_APPEARANCEDESC")
 	maset:AddActionRow({
@@ -1263,8 +1260,6 @@ function WildMaps:InitSetting()
 					["label"] = "LID_MAPFRAMESTANDARD",
 					["desc"] = "LID_MAPFRAMESTANDARDDESC",
 					["texture"] = PREVIEW_DIR .. "frame_standard.blp",
-					["disabled"] = simpleExt ~= nil,
-					["disabledText"] = simpleExt,
 				},
 				{
 					["value"] = "SIMPLE",
@@ -1272,8 +1267,6 @@ function WildMaps:InitSetting()
 					["desc"] = "LID_MAPFRAMESIMPLEDESC",
 					["tooltip"] = "LID_WORLDMAPSIMPLEDESC",
 					["texture"] = PREVIEW_DIR .. "frame_simple.blp",
-					["disabled"] = simpleExt ~= nil,
-					["disabledText"] = simpleExt,
 				},
 			},
 			["func"] = function(val)
@@ -1320,48 +1313,46 @@ function WildMaps:InitSetting()
 				["tooltip"] = "LID_MAPSTYLEDESC",
 				["texture"] = PREVIEW_DIR .. "style_map.blp",
 			})
-			tinsert(choices, {
-				["value"] = "PALIMPSEST",
-				["label"] = "LID_MAPSTYLEPALIMPSEST",
-				["desc"] = "LID_MAPSTYLEPALIMPSESTSHORT",
-				["tooltip"] = "LID_MAPSTYLEDESC",
-				["texture"] = PREVIEW_DIR .. "style_terrain.blp",
-				["disabled"] = not hasTerrain,
-				["disabledText"] = "WildMapsData",
-			})
-			tinsert(choices, {
-				["value"] = "TERRACARTA",
-				["label"] = "LID_MAPSTYLETERRACARTA",
-				["desc"] = "LID_MAPSTYLETERRACARTASHORT",
-				["tooltip"] = "LID_MAPSTYLEDESC",
-				["texture"] = terraPreview,
-				["disabled"] = not hasTerrain,
-				["disabledText"] = "WildMapsData",
-			})
-			for _, entry in ipairs({
-				{"BASTIANMODERN", "LID_MAPSTYLEBASTIANMODERN", "LID_MAPSTYLEBASTIANMODERNSHORT", "style_map.blp"},
-				{"BASTIANPENCIL", "LID_MAPSTYLEBASTIANPENCIL", "LID_MAPSTYLEBASTIANPENCILSHORT", "style_mixed.blp"},
-				{"BASTIANPARCHMENT", "LID_MAPSTYLEBASTIANPARCHMENT", "LID_MAPSTYLEBASTIANPARCHMENTSHORT", "style_terrain.blp"},
-			}) do
+			if hasTerrain then
 				tinsert(choices, {
-					["value"] = entry[1],
-					["label"] = entry[2],
-					["desc"] = entry[3],
+					["value"] = "PALIMPSEST",
+					["label"] = "LID_MAPSTYLEPALIMPSEST",
+					["desc"] = "LID_MAPSTYLEPALIMPSESTSHORT",
 					["tooltip"] = "LID_MAPSTYLEDESC",
-					["texture"] = PREVIEW_DIR .. entry[4],
-					["disabled"] = not hasBastian,
-					["disabledText"] = "WildMapsData",
+					["texture"] = PREVIEW_DIR .. "style_terrain.blp",
+				})
+				tinsert(choices, {
+					["value"] = "TERRACARTA",
+					["label"] = "LID_MAPSTYLETERRACARTA",
+					["desc"] = "LID_MAPSTYLETERRACARTASHORT",
+					["tooltip"] = "LID_MAPSTYLEDESC",
+					["texture"] = terraPreview,
 				})
 			end
-			tinsert(choices, {
-				["value"] = "DENOMAP4K",
-				["label"] = "LID_MAPSTYLEDENOMAP4K",
-				["desc"] = "LID_MAPSTYLEDENOMAP4KSHORT",
-				["tooltip"] = "LID_MAPSTYLEDESC",
-				["texture"] = PREVIEW_DIR .. "style_map.blp",
-				["disabled"] = not hasDeno,
-				["disabledText"] = "DenoMap",
-			})
+			if hasBastian then
+				for _, entry in ipairs({
+					{"BASTIANMODERN", "LID_MAPSTYLEBASTIANMODERN", "LID_MAPSTYLEBASTIANMODERNSHORT", "style_map.blp"},
+					{"BASTIANPENCIL", "LID_MAPSTYLEBASTIANPENCIL", "LID_MAPSTYLEBASTIANPENCILSHORT", "style_mixed.blp"},
+					{"BASTIANPARCHMENT", "LID_MAPSTYLEBASTIANPARCHMENT", "LID_MAPSTYLEBASTIANPARCHMENTSHORT", "style_terrain.blp"},
+				}) do
+					tinsert(choices, {
+						["value"] = entry[1],
+						["label"] = entry[2],
+						["desc"] = entry[3],
+						["tooltip"] = "LID_MAPSTYLEDESC",
+						["texture"] = PREVIEW_DIR .. entry[4],
+					})
+				end
+			end
+			if hasDeno then
+				tinsert(choices, {
+					["value"] = "DENOMAP4K",
+					["label"] = "LID_MAPSTYLEDENOMAP4K",
+					["desc"] = "LID_MAPSTYLEDENOMAP4KSHORT",
+					["tooltip"] = "LID_MAPSTYLEDESC",
+					["texture"] = PREVIEW_DIR .. "style_map.blp",
+				})
+			end
 		end
 		return choices
 	end

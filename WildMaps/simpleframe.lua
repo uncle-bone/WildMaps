@@ -45,7 +45,7 @@ function WildMaps:IsSimpleMapFrameByLeatrix()
 end
 
 local function IsWanted()
-	return (WildMaps.IsModuleEnabled == nil or WildMaps:IsModuleEnabled("MAPWINDOW")) and WildMaps:IsSimpleMapFrameAvailable() and not WildMaps:IsAddOnActive("ClassicUIForever") and not WildMaps:IsWorldMapByDaylight() and not WildMaps:IsSimpleMapFrameByLeatrix() and not WildMaps:IsSimpleMapFrameByEllesmere() and type(MAUTTAB) == "table" and MAUTTAB["WORLDMAPSIMPLE"] == true
+	return (WildMaps.IsModuleEnabled == nil or WildMaps:IsModuleEnabled("MAPWINDOW")) and WildMaps:IsSimpleMapFrameAvailable() and not WildMaps:IsAddOnActive("ClassicUIForever") and not WildMaps:IsWorldMapByDaylight() and type(MAUTTAB) == "table" and MAUTTAB["WORLDMAPSIMPLE"] == true
 end
 
 local function Save(frame)
