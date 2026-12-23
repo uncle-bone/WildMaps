@@ -14,6 +14,10 @@ local Comm = {
 }
 
 WildMaps.Comm = Comm
+if type(MAUTTAB) == "table" and MAUTTAB.COMMCHANNEL == true and not MAUTTAB.COMMCHANNELOFF then
+	MAUTTAB.COMMCHANNEL = false
+	MAUTTAB.COMMCHANNELOFF = true
+end
 function Comm.IsSecret(...)
 	if issecretvalue == nil then return false end
 	for i = 1, select("#", ...) do
@@ -25,7 +29,7 @@ function Comm.IsSecret(...)
 end
 
 function Comm.IsEnabled()
-	return WildMaps:GetConfig("COMMCHANNEL", true) == true
+	return WildMaps:GetConfig("COMMCHANNEL", false) == true
 end
 
 function Comm.IsSelf(sender)
@@ -261,3 +265,4 @@ Comm.frame:RegisterEvent("PLAYER_LOGIN")
 Comm.frame:RegisterEvent("CHAT_MSG_ADDON")
 Comm.frame:RegisterEvent("CHAT_MSG_CHANNEL_NOTICE")
 Comm.frame:SetScript("OnEvent", WildMaps.ProfileEvent("comm OnEvent", Comm.OnEvent))
+if not Comm.IsEnabled() then Comm.Leave() end

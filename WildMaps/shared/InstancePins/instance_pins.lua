@@ -765,9 +765,9 @@ function D4:GetInstancePinFactionSide(row)
     return nil
 end
 
-local PIN_CREATE_BATCH_MAX = 8
-local PIN_CREATE_MIN_PER_FRAME = 2
-local PIN_CREATE_BUDGET_MS = 10
+local PIN_CREATE_BATCH_MAX = 4
+local PIN_CREATE_MIN_PER_FRAME = 1
+local PIN_CREATE_BUDGET_MS = 4
 local PinParts = {}
 
 function PinParts.EnsurePortrait(pin)

@@ -4154,7 +4154,9 @@ local function Install()
 					base.UpdateHoverProfiled()
 				end
 			end
-			if WildMaps.UpdateWaybound ~= nil then WildMaps:UpdateWaybound() end
+			if viewChanged or recheckDue or MinimapLayer.waitSince ~= nil then
+				if WildMaps.UpdateWaybound ~= nil then WildMaps:UpdateWaybound() end
+			end
 		end)
 	)
 
