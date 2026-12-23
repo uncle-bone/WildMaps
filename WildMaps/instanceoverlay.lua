@@ -22,6 +22,7 @@ local lastInstance
 local lastPinKey
 local view = { zoom = 1, x = 0, y = 0, baseW = 0, baseH = 0, drag = nil }
 local layoutLock = false
+local grip, sizing, worldMapButton
 
 local SelectLevel, Refresh, UpdatePins, UpdatePosition
 
@@ -61,6 +62,37 @@ local function SaveBounds()
 	MAUTTAB = MAUTTAB or {}
 	WildMaps:SV(MAUTTAB, "INSTANCEOVERLAYPOS", { x = left, y = top })
 	WildMaps:SV(MAUTTAB, "INSTANCEOVERLAYSIZE", { w = w, h = h })
+end
+
+local function StopSizing()
+	if sizing == nil or frame == nil then return end
+	sizing = nil
+	SaveBounds()
+end
+
+local function UpdateSizing()
+	if sizing == nil or frame == nil then return end
+	if not IsMouseButtonDown("LeftButton") then
+		StopSizing()
+		return
+	end
+	local mx, my = GetCursorPosition()
+	local scale = UIParent:GetEffectiveScale()
+	if mx == nil or my == nil or scale == nil or scale <= 0 then return end
+	mx, my = mx / scale, my / scale
+	local left, top = frame:GetLeft(), frame:GetTop()
+	local maxW, maxH = MAX_WIDTH, MAX_HEIGHT
+	if left ~= nil then maxW = math.min(maxW, (UIParent:GetWidth() or maxW) - left) end
+	if top ~= nil then maxH = math.min(maxH, top) end
+	maxW = math.max(MIN_WIDTH, maxW)
+	maxH = math.max(MIN_HEIGHT, maxH)
+	local w = math.min(maxW, math.max(MIN_WIDTH, sizing.w + mx - sizing.x))
+	local h = math.min(maxH, math.max(MIN_HEIGHT, sizing.h + sizing.y - my))
+	w, h = math.floor(w + 0.5), math.floor(h + 0.5)
+	if w ~= sizing.lastW or h ~= sizing.lastH then
+		sizing.lastW, sizing.lastH = w, h
+		frame:SetSize(w, h)
+	end
 end
 
 local function GetPlayerMapID()
@@ -426,7 +458,10 @@ local function CreateOverlay()
 	if type(savedPos) == "table" and type(savedPos.x) == "number" and type(savedPos.y) == "number" then
 		frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", savedPos.x, savedPos.y)
 	else
-		frame:SetPoint("CENTER", UIParent, "CENTER", 320, 20)
+		local uiW, uiH = UIParent:GetWidth() or 1024, UIParent:GetHeight() or 768
+		local left = math.max(0, math.min(uiW - DEFAULT_WIDTH, uiW / 2 + 80))
+		local top = math.max(DEFAULT_HEIGHT, math.min(uiH, uiH / 2 + 210))
+		frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
 	end
 
 	frame.bg = frame:CreateTexture(nil, "BACKGROUND")
@@ -460,6 +495,11 @@ local function CreateOverlay()
 	header:SetScript("OnDragStart", function() frame:StartMoving() end)
 	header:SetScript("OnDragStop", function()
 		frame:StopMovingOrSizing()
+		local left, top = frame:GetLeft(), frame:GetTop()
+		if left ~= nil and top ~= nil then
+			frame:ClearAllPoints()
+			frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+		end
 		SaveBounds()
 	end)
 	header.bg = header:CreateTexture(nil, "BACKGROUND")
@@ -529,19 +569,30 @@ local function CreateOverlay()
 	mapArea:SetScript("OnMouseUp", OnMapMouseUp)
 	mapArea:SetScript("OnUpdate", OnMapUpdate)
 
-	local grip = CreateFrame("Button", nil, frame)
-	grip:SetSize(16, 16)
+	grip = CreateFrame("Button", nil, frame)
+	grip:SetSize(18, 18)
 	grip:SetPoint("BOTTOMRIGHT", -1, 1)
+	grip:SetFrameLevel((frame:GetFrameLevel() or 1) + 300)
 	grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
 	grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
 	grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
-	grip:SetScript("OnMouseDown", function()
-		if frame.StartSizing ~= nil then frame:StartSizing("BOTTOMRIGHT") end
+	grip:SetScript("OnMouseDown", function(_, button)
+		if button ~= "LeftButton" or frame == nil then return end
+		local mx, my = GetCursorPosition()
+		local scale = UIParent:GetEffectiveScale()
+		if mx == nil or my == nil or scale == nil or scale <= 0 then return end
+		StopSizing()
+		sizing = {
+			x = mx / scale,
+			y = my / scale,
+			w = frame:GetWidth() or DEFAULT_WIDTH,
+			h = frame:GetHeight() or DEFAULT_HEIGHT,
+			lastW = frame:GetWidth() or DEFAULT_WIDTH,
+			lastH = frame:GetHeight() or DEFAULT_HEIGHT,
+		}
 	end)
-	grip:SetScript("OnMouseUp", function()
-		frame:StopMovingOrSizing()
-		SaveBounds()
-	end)
+	grip:SetScript("OnUpdate", UpdateSizing)
+	grip:SetScript("OnMouseUp", StopSizing)
 
 	frame:HookScript("OnSizeChanged", function() Layout() end)
 	frame:HookScript("OnShow", function()
@@ -561,6 +612,7 @@ end
 
 local function HideOverlay()
 	view.drag = nil
+	sizing = nil
 	if frame ~= nil and frame:IsShown() then frame:Hide() end
 	if pinSet ~= nil then pinSet:Hide() end
 	if D4.HideInstancePosArrow ~= nil then D4:HideInstancePosArrow(posArrow, OWNER_KEY) end
@@ -656,7 +708,55 @@ function WildMaps:StopInstanceOverlay()
 	HideOverlay()
 end
 
+local function UpdateWorldMapButton()
+	if worldMapButton == nil then return end
+	if Enabled() then worldMapButton:Show() else worldMapButton:Hide() end
+end
+
+local function CreateWorldMapButton()
+	if worldMapButton ~= nil or WorldMapFrame == nil then return end
+	local button = CreateFrame("Button", "WildMapsOverlayMapButton", WorldMapFrame, "UIPanelButtonTemplate")
+	button:SetSize(120, 22)
+	if button.SetText ~= nil then
+		button:SetText(Translate("LID_INSTANCEOVERLAY", "Dungeon overlay map"))
+	end
+	local text = button.GetFontString ~= nil and button:GetFontString() or nil
+	if text ~= nil then
+		if text.SetFontObject ~= nil then text:SetFontObject("GameFontNormalSmall") end
+		local textW = text.GetStringWidth ~= nil and text:GetStringWidth() or 0
+		local width = math.min(260, math.max(110, textW + 24))
+		button:SetSize(width, 22)
+		if textW + 24 > 260 and text.SetWidth ~= nil then
+			text:SetWidth(260 - 12)
+			text:SetWordWrap(false)
+		end
+	end
+	button:SetPoint("TOPRIGHT", WorldMapFrame, "TOPRIGHT", -20, -58)
+	button:SetFrameLevel((WorldMapFrame:GetFrameLevel() or 1) + 100)
+	button:SetScript("OnClick", function() ToggleOverlay() end)
+	button:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:SetText(Translate("LID_INSTANCEOVERLAY", "Dungeon overlay map"), 1, 0.82, 0)
+		GameTooltip:AddLine(Translate("LID_INSTANCEOVERLAYDESC", "Shows the dungeon map in a small movable window."), 1, 1, 1, true)
+		GameTooltip:Show()
+	end)
+	button:SetScript("OnLeave", function(self)
+		if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+	end)
+	worldMapButton = button
+	UpdateWorldMapButton()
+end
+
+if WorldMapFrame ~= nil then
+	CreateWorldMapButton()
+	WorldMapFrame:HookScript("OnShow", function()
+		CreateWorldMapButton()
+		UpdateWorldMapButton()
+	end)
+end
+
 function WildMaps:RefreshInstanceOverlay()
+	UpdateWorldMapButton()
 	if not Enabled() then
 		if frame ~= nil and frame:IsShown() then HideOverlay() end
 		return
