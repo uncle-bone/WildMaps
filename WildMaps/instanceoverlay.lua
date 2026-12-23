@@ -715,27 +715,35 @@ end
 
 local function CreateWorldMapButton()
 	if worldMapButton ~= nil or WorldMapFrame == nil then return end
-	local button = CreateFrame("Button", "WildMapsOverlayMapButton", WorldMapFrame, "UIPanelButtonTemplate")
-	button:SetSize(120, 22)
-	if button.SetText ~= nil then
-		button:SetText(Translate("LID_INSTANCEOVERLAY", "Dungeon overlay map"))
-	end
-	local text = button.GetFontString ~= nil and button:GetFontString() or nil
-	if text ~= nil then
-		if text.SetFontObject ~= nil then text:SetFontObject("GameFontNormalSmall") end
-		local textW = text.GetStringWidth ~= nil and text:GetStringWidth() or 0
-		local width = math.min(260, math.max(110, textW + 24))
-		button:SetSize(width, 22)
-		if textW + 24 > 260 and text.SetWidth ~= nil then
-			text:SetWidth(260 - 12)
-			text:SetWordWrap(false)
-		end
-	end
-	button:SetPoint("TOPRIGHT", WorldMapFrame, "TOPRIGHT", -20, -58)
+	local container = nil
+	if WorldMapFrame.GetCanvasContainer ~= nil then container = WorldMapFrame:GetCanvasContainer() end
+	container = container or WorldMapFrame.ScrollContainer or WorldMapFrame
+	if container == nil then return end
+	local button = CreateFrame("Button", "WildMapsOverlayMapButton", container)
+	button:SetSize(32, 32)
+	button:SetFrameStrata("DIALOG")
 	button:SetFrameLevel((WorldMapFrame:GetFrameLevel() or 1) + 100)
+	button:SetPoint("TOPRIGHT", container, "TOPRIGHT", -38, -2)
+	local border = button:CreateTexture(nil, "BACKGROUND")
+	border:SetAllPoints(button)
+	border:SetColorTexture(0.48, 0.41, 0.27, 0.95)
+	local bg = button:CreateTexture(nil, "BACKGROUND", nil, 1)
+	bg:SetPoint("TOPLEFT", 1, -1)
+	bg:SetPoint("BOTTOMRIGHT", -1, 1)
+	bg:SetColorTexture(0.055, 0.05, 0.04, 0.95)
+	local icon = button:CreateTexture(nil, "ARTWORK")
+	icon:SetTexture("Interface\\AddOns\\WildMaps\\Media\\Logo")
+	icon:SetPoint("TOPLEFT", 3, -3)
+	icon:SetPoint("BOTTOMRIGHT", -3, 3)
+	icon:SetTexCoord(0.02, 0.98, 0.02, 0.98)
+	button.icon = icon
+	local glow = button:CreateTexture(nil, "HIGHLIGHT")
+	glow:SetAllPoints(button)
+	glow:SetColorTexture(1, 0.92, 0.65, 0.18)
+	button:SetHighlightTexture(glow)
 	button:SetScript("OnClick", function() ToggleOverlay() end)
 	button:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 		GameTooltip:SetText(Translate("LID_INSTANCEOVERLAY", "Dungeon overlay map"), 1, 0.82, 0)
 		GameTooltip:AddLine(Translate("LID_INSTANCEOVERLAYDESC", "Shows the dungeon map in a small movable window."), 1, 1, 1, true)
 		GameTooltip:Show()
@@ -748,7 +756,6 @@ local function CreateWorldMapButton()
 end
 
 if WorldMapFrame ~= nil then
-	CreateWorldMapButton()
 	WorldMapFrame:HookScript("OnShow", function()
 		CreateWorldMapButton()
 		UpdateWorldMapButton()
