@@ -165,6 +165,7 @@ local preload = {}
 local base = {
 	["continents"] = {},
 	["world"] = {},
+	["worldText"] = {},
 	["extra"] = {},
 	["extraData"] = {}
 }
@@ -1060,7 +1061,20 @@ local function DenoMapReplacement(fileID)
 	return nil
 end
 
-function base.ResolveWorldArtFile(fileID)
+base.worldArtOrig = setmetatable({}, {__mode = "k"})
+
+function WildMaps:HasAzerothNoText()
+	return WildMaps.GetFlavor ~= nil and WildMaps:GetFlavor() == "forever" and WildMaps.WORLDARTEDITS ~= nil
+end
+
+function WildMaps:IsAzerothNoTextEnabled()
+	if not WildMaps:HasAzerothNoText() then return false end
+
+	return WildMaps:GetConfig("WORLDMAPAZEROTHNOTEXT", true) == true
+end
+
+function base.ResolveWorldArtFile(fileID, mapID, forceEdits)
+	if not forceEdits and mapID == WORLD and not WildMaps:IsAzerothNoTextEnabled() then return fileID end
 	local edits = WildMaps.WORLDARTEDITS
 	if edits ~= nil and fileID ~= nil then
 		local replacement = edits[fileID]
@@ -1070,20 +1084,23 @@ function base.ResolveWorldArtFile(fileID)
 	return DenoMapReplacement(fileID) or fileID
 end
 
-function base.ReplaceWorldArtTexture(texture, edits)
+function base.ReplaceWorldArtTexture(texture, edits, useEdits, validOrig)
 	if texture == nil then return end
 	local current = texture.GetTextureFileID ~= nil and texture:GetTextureFileID() or texture:GetTexture()
 	if current == nil or (issecretvalue ~= nil and issecretvalue(current)) then return end
 	local original = texture._wmOriginalArt
 	if original == nil or current ~= texture._wmAppliedArt then original = current end
-	local replacement = (edits ~= nil and edits[original] or nil) or DenoMapReplacement(original)
+	local replacement
+	if useEdits ~= false and edits ~= nil then replacement = edits[original] end
+	replacement = replacement or DenoMapReplacement(original)
 	if replacement ~= nil then
 		if current ~= replacement then texture:SetTexture(replacement, nil, nil, "TRILINEAR") end
 		local applied = texture.GetTextureFileID ~= nil and texture:GetTextureFileID() or replacement
 		if applied == nil or (issecretvalue ~= nil and issecretvalue(applied)) then applied = replacement end
 		texture._wmOriginalArt, texture._wmAppliedArt = original, applied
 	elseif texture._wmOriginalArt ~= nil then
-		texture:SetTexture(texture._wmOriginalArt, nil, nil, "TRILINEAR")
+		local orig = texture._wmOriginalArt
+		if validOrig == nil or validOrig[orig] then texture:SetTexture(orig, nil, nil, "TRILINEAR") end
 		texture._wmOriginalArt, texture._wmAppliedArt = nil, nil
 	end
 end
@@ -1091,33 +1108,51 @@ end
 function base.ApplyBlizzardWorldArtEdits()
 	local edits = WildMaps.WORLDARTEDITS
 	if WorldMapFrame == nil or WorldMapFrame.detailLayerPool == nil then return end
+	local mapID = WorldMapFrame:GetMapID()
+	local useEdits = edits ~= nil and (mapID ~= WORLD or WildMaps:IsAzerothNoTextEnabled())
+	local validOrig = nil
+	if not useEdits and C_Map ~= nil and C_Map.GetMapArtLayerTextures ~= nil then
+		local files = C_Map.GetMapArtLayerTextures(mapID, 1)
+		if type(files) == "table" then
+			validOrig = {}
+			for _, id in ipairs(files) do
+				validOrig[id] = true
+			end
+		end
+	end
+
 	for layer in WorldMapFrame.detailLayerPool:EnumerateActive() do
 		if layer.detailTilePool ~= nil then
 			for texture in layer.detailTilePool:EnumerateActive() do
-				base.ReplaceWorldArtTexture(texture, edits)
+				base.ReplaceWorldArtTexture(texture, edits, useEdits, validOrig)
 			end
 		else
 			for i = 1, select("#", layer:GetRegions()) do
 				local region = select(i, layer:GetRegions())
-				if region ~= nil and region:GetObjectType() == "Texture" then base.ReplaceWorldArtTexture(region, edits) end
+				if region ~= nil and region:GetObjectType() == "Texture" then base.ReplaceWorldArtTexture(region, edits, useEdits, validOrig) end
 			end
 		end
+	end
+end
+
+local function PreloadTexture(tex)
+	if tex and not preload.files[tex] then
+		preload.files[tex] = true
+		local texture = preload.frame:CreateTexture(nil, "BACKGROUND")
+		texture:SetSize(1, 1)
+		texture:SetPoint("TOPLEFT")
+		texture:SetTexture(tex, nil, nil, "TRILINEAR")
+		texture:SetAlpha(0.01)
 	end
 end
 
 local function PreloadMap(mapID)
 	local files = C_Map.GetMapArtLayerTextures(mapID, 1)
 	if files == nil then return end
+	local preloadRawWorld = mapID == WORLD and not WildMaps:IsAzerothNoTextEnabled() and WildMaps.WORLDARTEDITS ~= nil
 	for _, fileID in ipairs(files) do
-		local tex = base.ResolveWorldArtFile(fileID)
-		if tex and not preload.files[tex] then
-			preload.files[tex] = true
-			local texture = preload.frame:CreateTexture(nil, "BACKGROUND")
-			texture:SetSize(1, 1)
-			texture:SetPoint("TOPLEFT")
-			texture:SetTexture(tex, nil, nil, "TRILINEAR")
-			texture:SetAlpha(0.01)
-		end
+		PreloadTexture(base.ResolveWorldArtFile(fileID, mapID, true))
+		if preloadRawWorld and WildMaps.WORLDARTEDITS[fileID] ~= nil then PreloadTexture(fileID) end
 	end
 end
 
@@ -1201,30 +1236,32 @@ function preload.Watch()
 	end)
 end
 
-local function DrawTileLayer(pool, mapID, offsetX, offsetY, scale, drawLayer, mask, edge, scaleY)
+local function DrawTileLayer(pool, mapID, offsetX, offsetY, scale, drawLayer, mask, edge, scaleY, subLevel, rawEditedOnly)
 	scaleY = scaleY or scale
 	local layers = C_Map.GetMapArtLayers(mapID)
 	local layer = layers and layers[1]
 	local files = C_Map.GetMapArtLayerTextures(mapID, 1)
 	if layer == nil or files == nil then return false end
+	local edits = rawEditedOnly and WildMaps.WORLDARTEDITS or nil
 	local cols = math.ceil(layer.layerWidth / layer.tileWidth)
 	local rows = math.ceil(layer.layerHeight / layer.tileHeight)
 	for row = 1, rows do
 		local pixelHeight, fileHeight = GetTileSize(layer.layerHeight, layer.tileHeight, row, rows)
 		for col = 1, cols do
 			local fileID = files[(row - 1) * cols + col]
-			if fileID ~= nil then
+			if fileID ~= nil and (not rawEditedOnly or (edits ~= nil and edits[fileID] ~= nil)) then
 				local pixelWidth, fileWidth = GetTileSize(layer.layerWidth, layer.tileWidth, col, cols)
 				local index = (row - 1) * cols + col
 				local texture = pool[index]
 				if texture == nil then
-					texture = container:CreateTexture(nil, drawLayer)
+					texture = container:CreateTexture(nil, drawLayer, nil, subLevel)
 					if mask ~= nil then AddMapMask(texture, mask) end
 					if edge ~= nil then AddMapMask(texture, edge) end
 					pool[index] = texture
 				end
 
-				texture:SetTexture(base.ResolveWorldArtFile(fileID), nil, nil, "TRILINEAR")
+				local tex = rawEditedOnly and fileID or base.ResolveWorldArtFile(fileID, mapID, true)
+				texture:SetTexture(tex, nil, nil, "TRILINEAR")
 				texture:SetTexCoord(0, pixelWidth / fileWidth, 0, pixelHeight / fileHeight)
 				texture:SetSize(pixelWidth * scale, pixelHeight * scaleY)
 				texture:ClearAllPoints()
@@ -1355,6 +1392,11 @@ local function ShowBase(shown)
 
 	for _, texture in pairs(base.world) do
 		base.cull.SetWanted(texture, shown and texture.used == true)
+	end
+
+	local worldTextVisible = shown and base.fade.continent < 1
+	for _, texture in pairs(base.worldText) do
+		base.cull.SetWanted(texture, worldTextVisible and texture.used == true)
 	end
 
 	for _, texture in pairs(base.extra) do
@@ -1635,6 +1677,10 @@ function base.cull.Run()
 			if texture.culled then Set(texture, false) end
 		end
 
+		for _, texture in pairs(base.worldText) do
+			if texture.culled then Set(texture, false) end
+		end
+
 		for _, texture in pairs(base.extra) do
 			if texture.culled then Set(texture, false) end
 		end
@@ -1692,6 +1738,11 @@ local function Build(mode, space)
 		texture:Hide()
 	end
 
+	for _, texture in pairs(base.worldText) do
+		texture.used = nil
+		texture:Hide()
+	end
+
 	for _, texture in pairs(base.extra) do
 		texture.used = nil
 		texture:Hide()
@@ -1708,7 +1759,11 @@ local function Build(mode, space)
 	container.refHeight = refHeight
 	container:SetSize(refWidth, refHeight)
 	if mode == MODE_FULL and space == WORLD then
-		DrawTileLayer(base.world, WORLD, 0, 0, 1, "BACKGROUND", nil, base.WorldEdge(refWidth, refHeight))
+		local worldEdge = base.WorldEdge(refWidth, refHeight)
+		DrawTileLayer(base.world, WORLD, 0, 0, 1, "BACKGROUND", nil, worldEdge)
+		if not WildMaps:IsAzerothNoTextEnabled() and WildMaps.WORLDARTEDITS ~= nil then
+			DrawTileLayer(base.worldText, WORLD, 0, 0, 1, "BACKGROUND", nil, worldEdge, nil, 1, true)
+		end
 		base.DrawSea(refWidth, refHeight)
 	end
 	for _, continentID in ipairs(CONTINENTS) do
@@ -1938,6 +1993,7 @@ function base.fade.Apply()
 	local fade = base.fade
 	if container == nil or fade.appliedDetail == fade.detail and fade.appliedContinent == fade.continent then return end
 	local continentShown = (fade.appliedContinent or 0) > 0
+	local worldTextShown = fade.appliedContinent == nil or fade.appliedContinent < 1
 	fade.appliedDetail, fade.appliedContinent = fade.detail, fade.continent
 	for _, list in ipairs({unders, zones, cities}) do
 		for _, art in pairs(list) do
@@ -1956,6 +2012,11 @@ function base.fade.Apply()
 		if city.terrain then city.terrain:SetAlpha((MinimapLayer.cityAlpha or 0) * fade.detail) end
 	end
 
+	local worldTextAlpha = 1 - fade.continent
+	for _, texture in pairs(base.worldText) do
+		texture:SetAlpha(worldTextAlpha)
+	end
+
 	for continentID, entry in pairs(base.continents) do
 		if continentID ~= container.space then
 			for _, texture in pairs(entry.pool) do
@@ -1964,7 +2025,7 @@ function base.fade.Apply()
 		end
 	end
 
-	if continentShown ~= (fade.continent > 0) and base.shown ~= nil then ShowBase(base.shown) end
+	if (continentShown ~= (fade.continent > 0) or worldTextShown ~= (fade.continent < 1)) and base.shown ~= nil then ShowBase(base.shown) end
 	if base.UpdateWorldShortcut ~= nil then base.UpdateWorldShortcut() end
 end
 
@@ -1994,6 +2055,7 @@ local function Update(force)
 		container.signature = nil
 		if not Build(mode, space) then return end
 		base.fade.appliedDetail = nil
+		base.fade.appliedContinent = nil
 		MinimapLayer.explorationSignature = nil
 		MinimapLayer.HideAll()
 	end
@@ -3800,6 +3862,17 @@ function base.UpdateHover()
 	texture:Show()
 end
 
+function WildMaps:HasZephrasShortcut()
+	return WildMaps.GetFlavor ~= nil and WildMaps:GetFlavor() == "forever" and WildMaps.WORLDARTZEPHRAS ~= nil
+end
+
+function WildMaps:IsZephrasShortcutShown()
+	if not WildMaps:HasZephrasShortcut() then return false end
+	if WildMaps.IsModuleEnabled ~= nil and not WildMaps:IsModuleEnabled("MAPWINDOW") then return false end
+
+	return WildMaps:GetConfig("WORLDMAPZEPHRAS", false) == true
+end
+
 function base.ClearWorldShortcutHover(btn, refresh)
 	if btn == nil then return end
 	local wasHovered = btn.hovered == true
@@ -3874,13 +3947,14 @@ function base.EnsureWorldShortcut()
 end
 
 function base.UpdateWorldShortcut()
-	local btn = base.EnsureWorldShortcut()
-	if btn == nil then return end
-	if WorldMapFrame == nil or not WorldMapFrame:IsShown() or (WildMaps.IsModuleEnabled ~= nil and not WildMaps:IsModuleEnabled("MAPWINDOW")) or (WildMaps.IsInstanceMapShown ~= nil and WildMaps:IsInstanceMapShown()) then
-		if btn:IsShown() then btn:Hide() end
+	if not WildMaps:IsZephrasShortcutShown() or WorldMapFrame == nil or not WorldMapFrame:IsShown() or (WildMaps.IsInstanceMapShown ~= nil and WildMaps:IsInstanceMapShown()) then
+		if base.worldShortcut ~= nil and base.worldShortcut:IsShown() then base.worldShortcut:Hide() end
 
 		return
 	end
+
+	local btn = base.EnsureWorldShortcut()
+	if btn == nil then return end
 
 	local child = WorldMapFrame.ScrollContainer and WorldMapFrame.ScrollContainer.Child
 	local width, height = child and child:GetWidth(), child and child:GetHeight()

@@ -3147,13 +3147,8 @@ function SmoothZoom.ApplyCTransform(container, scale, x, y, childW, childH, view
 	SmoothZoom.applyingCView = true
 	container.Child:SetScale(scale)
 	if childW ~= nil and childW > 0 and childH ~= nil and childH > 0 then
-			container:SetHorizontalScroll(x * childW - (viewW * 0.5) / scale)
-	container:SetVerticalScroll(y * childH - (viewH * 0.5) / scale)
-	end
-	if SmoothZoom.taintFree then
-		if container.currentScale ~= scale then container.currentScale = scale end
-		if container.targetScale ~= scale then container.targetScale = scale end
-		if container.zoomTarget ~= scale then container.zoomTarget = scale end
+		container:SetHorizontalScroll(x * childW - (viewW * 0.5) / scale)
+		container:SetVerticalScroll(y * childH - (viewH * 0.5) / scale)
 	end
 	SmoothZoom.applyingCView = false
 	if scaleChanged and SmoothZoom.anim == nil and SmoothZoom.center == nil then SmoothZoom.QueueQuestBlobRefresh(container) end
