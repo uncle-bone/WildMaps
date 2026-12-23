@@ -1,2 +1,6 @@
 <Bindings>
+	<Binding name="WILDMAPS_INSTANCEOVERLAY" header="WILDMAPS" category="ADDONS">
+		WildMaps_ToggleInstanceOverlay()
+	</Binding>
 </Bindings>
+

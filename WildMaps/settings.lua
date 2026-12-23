@@ -711,6 +711,7 @@ function WildMaps:OnSharedOptionChanged(key, value)
 	WildMaps:RefreshPins()
 	if WildMaps.RefreshInstanceMap ~= nil then WildMaps:RefreshInstanceMap() end
 	if WildMaps.RefreshInstancePosition ~= nil then WildMaps:RefreshInstancePosition() end
+	if WildMaps.RefreshInstanceOverlay ~= nil then WildMaps:RefreshInstanceOverlay() end
 	Appearance.Sync()
 end
 
@@ -1100,6 +1101,8 @@ local function HandleSlash(args)
 		WildMaps:PrintMinimapTileDebug()
 	elseif sub == "map" then
 		WildMaps:ToggleInstanceMap()
+	elseif sub == "overlay" then
+		if WildMaps.ToggleInstanceOverlay ~= nil then WildMaps:ToggleInstanceOverlay() end
 	elseif sub == "transports" and WildMaps.PrintTransports ~= nil then
 		WildMaps:PrintTransports()
 	elseif sub == "shiplog clear" and WildMaps.ClearTransportLog ~= nil then
@@ -1837,6 +1840,9 @@ function WildMaps:InitSetting()
 			})
 			maset:AddDependency(pinScale, function() return type(MAUTTAB) ~= "table" or MAUTTAB["INSTANCEPLAYERPOS"] ~= false or MAUTTAB["INSTANCEGROUPPOS"] ~= false end, 0)
 		end
+		AddTooltip(AddCheckbox("INSTANCEOVERLAY", true, function()
+			if WildMaps.RefreshInstanceOverlay ~= nil then WildMaps:RefreshInstanceOverlay() end
+		end, nil, "2026-12-23"), "LID_INSTANCEOVERLAY", "LID_INSTANCEOVERLAYDESC")
 		AddTooltip(AddSharedCheckbox("INSTANCEMAPTOOLBAR", "LID_INSTANCEMAPTOOLBAR", "2026-12-17"), "LID_INSTANCEMAPTOOLBAR", "LID_INSTANCEMAPTOOLBARDESC")
 		AddTooltip(AddSharedCheckbox("INSTANCEMAPGROUPLIST", "LID_INSTANCEMAPGROUPLIST", "2026-12-17"), "LID_INSTANCEMAPGROUPLIST", "LID_INSTANCEMAPGROUPLISTDESC")
 		AddSharedCheckbox("INSTANCEPINS_BOSS", "LID_SHOWBOSSPINS", ADDED_1004)

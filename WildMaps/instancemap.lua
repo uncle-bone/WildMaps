@@ -426,3 +426,11 @@ end
 function WildMaps:GetInstanceMapMenuEntries()
 	return instanceMap:GetMenuEntries()
 end
+
+function WildMaps:GetInstanceOverlayLevels(instanceMapID)
+	return art[instanceMapID]
+end
+
+function WildMaps:GetInstanceOverlayLevelLabel(levels, level)
+	return GetLevelLabel(levels, level)
+end
