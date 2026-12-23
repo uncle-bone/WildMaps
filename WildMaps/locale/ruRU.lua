@@ -41,7 +41,7 @@ WildMaps:AddTrans("ruRU", "LID_CLICKTOOPENMAP", "Нажмите, чтобы от
 WildMaps:AddTrans("ruRU", "LID_CLICKTOSHOW", "Нажмите, чтобы показать")
 WildMaps:AddTrans("ruRU", "LID_COLLAPSE", "Свернуть значки карты")
 WildMaps:AddTrans("ruRU", "LID_COMMCHANNEL", "Обмениваться данными с другими пользователями WildMaps")
-WildMaps:AddTrans("ruRU", "LID_COMMCHANNELDESC", "Подключается к скрытому каналу чата WildMaps и также использует гильдию и группу для обмена расписанием кораблей и дирижаблей и другими данными с другими пользователями WildMaps. Запросы редкие и объединённые, поэтому спама нет.")
+WildMaps:AddTrans("ruRU", "LID_COMMCHANNELDESC", "Подключается к скрытому каналу чата MapUtils и также использует гильдию и группу для обмена расписанием кораблей и дирижаблей и другими данными с другими пользователями MapUtils. Запросы редкие и объединённые, поэтому спама нет.")
 WildMaps:AddTrans("ruRU", "LID_COMMUNITY", "Сообщество")
 WildMaps:AddTrans("ruRU", "LID_COMMUNITYMEMBERPINS", "Показывать участников сообществ на карте")
 WildMaps:AddTrans("ruRU", "LID_COMMUNITYMEMBERPINSDESC", "Показывает на карте мира участников ваших сообществ в сети вне вашей группы в виде точек цвета класса с оранжевой рамкой.")

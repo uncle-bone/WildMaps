@@ -1766,7 +1766,7 @@ local Convergence = {
 	},
 	store = "CONVERGENCECAPTURES",
 	receivedStore = "CONVERGENCERECEIVED",
-	prefix = "WildMapsCV",
+	prefix = "MapUtilsCV",
 	codes = {
 		elemental = "e",
 		leyline = "l"

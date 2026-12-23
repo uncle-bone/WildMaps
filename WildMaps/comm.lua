@@ -1,7 +1,7 @@
 local _, WildMaps = ...
 local Comm = {
-	prefix = "WildMaps",
-	channel = "WildMaps",
+	prefix = "MapUtils",
+	channel = "MapUtils",
 	handlers = {},
 	queue = {},
 	maxQueue = 40,
@@ -14,9 +14,9 @@ local Comm = {
 }
 
 WildMaps.Comm = Comm
-if type(MAUTTAB) == "table" and MAUTTAB.COMMCHANNEL == true and not MAUTTAB.COMMCHANNELOFF then
-	MAUTTAB.COMMCHANNEL = false
-	MAUTTAB.COMMCHANNELOFF = true
+if type(MAUTTAB) == "table" and MAUTTAB.COMMCHANNELOFF then
+	MAUTTAB.COMMCHANNEL = true
+	MAUTTAB.COMMCHANNELOFF = nil
 end
 function Comm.IsSecret(...)
 	if issecretvalue == nil then return false end
@@ -29,7 +29,7 @@ function Comm.IsSecret(...)
 end
 
 function Comm.IsEnabled()
-	return WildMaps:GetConfig("COMMCHANNEL", false) == true
+	return WildMaps:GetConfig("COMMCHANNEL", true) == true
 end
 
 function Comm.IsSelf(sender)
@@ -265,4 +265,3 @@ Comm.frame:RegisterEvent("PLAYER_LOGIN")
 Comm.frame:RegisterEvent("CHAT_MSG_ADDON")
 Comm.frame:RegisterEvent("CHAT_MSG_CHANNEL_NOTICE")
 Comm.frame:SetScript("OnEvent", WildMaps.ProfileEvent("comm OnEvent", Comm.OnEvent))
-if not Comm.IsEnabled() then Comm.Leave() end

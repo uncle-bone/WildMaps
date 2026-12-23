@@ -1446,7 +1446,7 @@ function WildMaps:InitSetting()
 	end
 
 	WildMaps.WhatsNew:AddSettingsCheckbox(maset, "2026-11-13")
-	if WildMaps.RefreshCommChannel then AddTooltip(AddCheckbox("COMMCHANNEL", false, function() WildMaps:RefreshCommChannel() end, nil, "2026-10-28"), "LID_COMMCHANNEL", "LID_COMMCHANNELDESC") end
+	if WildMaps.RefreshCommChannel then AddTooltip(AddCheckbox("COMMCHANNEL", true, function() WildMaps:RefreshCommChannel() end, nil, "2026-10-28"), "LID_COMMCHANNEL", "LID_COMMCHANNELDESC") end
 
 	AddCategory("MAPWINDOW", 1, "LID_MODMAPBEHAVIOR", ADDED_0927, "LID_MODMAPBEHAVIORDESC", MakeModuleToggle("MAPWINDOW"))
 	AddCategory("MAPWINDOWOPTS", 2, "LID_MAPWINDOW", ADDED_0927)
