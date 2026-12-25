@@ -24,7 +24,33 @@ local view = { zoom = 1, x = 0, y = 0, baseW = 0, baseH = 0, drag = nil }
 local layoutLock = false
 local grip, sizing, worldMapButton
 
+local worldFrame, worldArrow
+local world = {
+	active = false,
+	key = nil,
+	interiorKey = nil,
+	needFit = nil,
+	rects = {},
+	textures = {},
+	arrowX = nil,
+	arrowY = nil,
+	arrowFacing = nil,
+	count = 0
+}
+local autoOpened = false
+local routeTicker, routeDots, routeMarker, routeKey, routeLast
+local MINIMAP_ROUTE_OWNER = "WildMaps_OverlayMinimapRoute"
+local ROUTE_UPDATE_INTERVAL = 0.1
+local ROUTE_DOT_SIZE = 5
+local ROUTE_DOT_SPACING = 9
+local ROUTE_MAX_DOTS = 160
+
+local RefreshWorld, LayoutWorldArt, UpdateMinimapRoute, HideMinimapRoute, UpdateAutoOpen, HideOverlay
 local SelectLevel, Refresh, UpdatePins, UpdatePosition
+
+local function IsSecret(v)
+	return issecretvalue ~= nil and issecretvalue(v) == true
+end
 
 local function Translate(key, fallback)
 	local text = WildMaps.Trans ~= nil and WildMaps:Trans(key) or nil
@@ -96,9 +122,11 @@ local function UpdateSizing()
 end
 
 local function GetPlayerMapID()
-	if MapUtil ~= nil and MapUtil.GetDisplayableMapForPlayer ~= nil then return MapUtil.GetDisplayableMapForPlayer() end
-	if C_Map ~= nil and C_Map.GetBestMapForUnit ~= nil then return C_Map.GetBestMapForUnit("player") end
-	return nil
+	local mapID = nil
+	if C_Map ~= nil and C_Map.GetBestMapForUnit ~= nil then mapID = C_Map.GetBestMapForUnit("player") end
+	if (mapID == nil or mapID == 0 or IsSecret(mapID)) and MapUtil ~= nil and MapUtil.GetDisplayableMapForPlayer ~= nil then mapID = MapUtil.GetDisplayableMapForPlayer() end
+	if mapID == nil or mapID == 0 or IsSecret(mapID) then return nil end
+	return mapID
 end
 
 local function LevelGroup(level)
@@ -151,6 +179,13 @@ local function FilterWing(levels, instanceMapID)
 	end
 	wingCache[instanceMapID] = { ["group"] = wing, ["source"] = levels, ["levels"] = out }
 	return out
+end
+
+local function InInstance()
+	if GetInstanceInfo == nil then return false end
+	local _, instanceType, _, _, _, _, _, instanceMapID = GetInstanceInfo()
+	if instanceMapID ~= nil and instanceMapID ~= 0 then return true end
+	return instanceType ~= nil and instanceType ~= "none"
 end
 
 local function GetInstanceArt()
@@ -253,7 +288,7 @@ local function EnsurePinSet()
 end
 
 local function ApplyView()
-	if mapArea == nil or art == nil or shownInfo == nil then return end
+	if mapArea == nil or shownInfo == nil then return end
 	local aw = view.baseW * view.zoom
 	local ah = view.baseH * view.zoom
 	local mw, mh = mapArea:GetWidth() or 0, mapArea:GetHeight() or 0
@@ -261,10 +296,21 @@ local function ApplyView()
 	local maxY = math.max(0, (ah - mh) / 2)
 	view.x = math.min(maxX, math.max(-maxX, view.x))
 	view.y = math.min(maxY, math.max(-maxY, view.y))
+	if shownInfo.worldMode then
+		world.aw, world.ah = aw, ah
+		if worldFrame ~= nil then
+			worldFrame:SetSize(aw, ah)
+			worldFrame:ClearAllPoints()
+			worldFrame:SetPoint("CENTER", mapArea, "CENTER", view.x, view.y)
+			if LayoutWorldArt ~= nil then LayoutWorldArt(aw, ah) end
+		end
+		return
+	end
+	if art == nil then return end
 	art:SetSize(aw, ah)
 	art:ClearAllPoints()
 	art:SetPoint("CENTER", mapArea, "CENTER", view.x, view.y)
-	D4:LayoutInstanceMapArt(art, aw)
+	if D4.LayoutInstanceMapArt ~= nil then D4:LayoutInstanceMapArt(art, aw) end
 	UpdatePins()
 	UpdatePosition()
 end
@@ -412,6 +458,13 @@ end
 
 local function UpdateHeader()
 	if frame == nil or shownLevels == nil or shownIndex == nil or shownInfo == nil then return end
+	if shownInfo.worldMode then
+		frame.title:SetText(tostring(shownInfo.title or shownInfo.instance or ""))
+		frame.floorLabel:SetShown(false)
+		frame.floorPrev:SetShown(false)
+		frame.floorNext:SetShown(false)
+		return
+	end
 	local levels = shownLevels
 	local instanceName = WildMaps.TransName ~= nil and WildMaps:TransName(shownInfo.instance) or tostring(shownInfo.instance or "")
 	local label = WildMaps.GetInstanceOverlayLevelLabel ~= nil and WildMaps:GetInstanceOverlayLevelLabel(levels, shownInfo) or (shownInfo.name or "")
@@ -533,6 +586,7 @@ local function CreateOverlay()
 	frame.close = HeaderButton("X", Translate("LID_INSTANCEOVERLAYCLOSE", "Close"))
 	frame.close:SetPoint("TOPRIGHT", header, "TOPRIGHT", -2, -3)
 	frame.close:SetScript("OnClick", function()
+		autoOpened = false
 		SetOpenWanted(false)
 		if WildMaps.StopInstanceOverlay ~= nil then WildMaps:StopInstanceOverlay() end
 	end)
@@ -563,6 +617,14 @@ local function CreateOverlay()
 	mapArea.bg:SetColorTexture(0, 0, 0, 1)
 	art = mapArea:CreateTexture(nil, "ARTWORK")
 	art:SetPoint("CENTER", mapArea, "CENTER", 0, 0)
+	worldFrame = CreateFrame("Frame", nil, mapArea)
+	worldFrame:SetFrameLevel((mapArea:GetFrameLevel() or 1) + 1)
+	worldFrame:EnableMouse(false)
+	worldFrame:SetSize(1, 1)
+	worldFrame:Hide()
+	worldFrame:SetScript("OnHide", function()
+		if worldArrow ~= nil then worldArrow:Hide() end
+	end)
 	mapArea:SetScript("OnSizeChanged", function() Layout() end)
 	mapArea:SetScript("OnMouseWheel", function(_, delta) ZoomAt(delta) end)
 	mapArea:SetScript("OnMouseDown", OnMapMouseDown)
@@ -610,15 +672,787 @@ local function CreateOverlay()
 	end)
 end
 
-local function HideOverlay()
+-- Outdoor zone overlay ------------------------------------------------------
+
+local WORLD_SPACES = {947, 1945, 2521}
+local CONTINENT_IDS = {1414, 1415, 1945, 2521}
+local INTERIOR_KINDS = {"cave", "building"}
+local worldInfoCache = {}
+
+local function AutoOpenEnabled()
+	return WildMaps.GetConfig == nil or WildMaps:GetConfig("INSTANCEOVERLAYAUTOOPEN", true) ~= false
+end
+
+local function MinimapRouteEnabled()
+	return WildMaps.GetConfig == nil or WildMaps:GetConfig("INSTANCEOVERLAYMINIMAPROUTE", true) ~= false
+end
+
+local function GetMinimapLayer()
+	local ZD = WildMaps.ZoneDetail
+	return type(ZD) == "table" and ZD.MinimapLayer or nil
+end
+
+local function FindZoneRect(mapID)
+	if C_Map == nil or C_Map.GetMapRectOnMap == nil then return nil end
+	for _, space in ipairs(WORLD_SPACES) do
+		local ok, left, right, top, bottom = pcall(C_Map.GetMapRectOnMap, mapID, space)
+		if ok and type(left) == "number" and type(right) == "number" and type(top) == "number" and type(bottom) == "number" and not IsSecret(left) and right > left and bottom > top then
+			return {left, right, top, bottom}, space
+		end
+	end
+	local ok, left, right, top, bottom = pcall(C_Map.GetMapRectOnMap, mapID, mapID)
+	if ok and type(left) == "number" and type(right) == "number" and type(top) == "number" and type(bottom) == "number" and not IsSecret(left) and right > left and bottom > top then
+		return {left, right, top, bottom}, mapID
+	end
+	return nil
+end
+
+local function IsUnderContinent(mapID, continentID)
+	if mapID == continentID then return true end
+	if WildMaps.IsMapInside ~= nil then return WildMaps.IsMapInside(mapID, continentID) end
+	if C_Map == nil or C_Map.GetMapInfo == nil then return false end
+	local id = mapID
+	for _ = 1, 10 do
+		local info = C_Map.GetMapInfo(id)
+		if type(info) ~= "table" or info.parentMapID == nil or info.parentMapID == 0 then return false end
+		if info.parentMapID == continentID then return true end
+		id = info.parentMapID
+	end
+	return false
+end
+
+local function GetWorldAppearance(mapID)
+	local cached = worldInfoCache[mapID]
+	if cached ~= nil then return cached or nil end
+	worldInfoCache[mapID] = false
+	if C_Map == nil or C_Map.GetMapInfo == nil then return nil end
+	local info = C_Map.GetMapInfo(mapID)
+	if type(info) ~= "table" then return nil end
+	local layer, files = nil, nil
+	local layers = C_Map.GetMapArtLayers ~= nil and C_Map.GetMapArtLayers(mapID) or nil
+	if type(layers) == "table" then layer = layers[1] end
+	if layer ~= nil and layer.layerWidth and layer.layerHeight and layer.tileWidth and layer.tileHeight and layer.layerWidth > 0 and layer.layerHeight > 0 and layer.tileWidth > 0 and layer.tileHeight > 0 and C_Map.GetMapArtLayerTextures ~= nil then
+		local textures = C_Map.GetMapArtLayerTextures(mapID, 1)
+		if type(textures) == "table" then
+			for i = 1, #textures do
+				local fid = textures[i]
+				if fid ~= nil and fid ~= 0 and not IsSecret(fid) then
+					files = textures
+					break
+				end
+			end
+		end
+	end
+	local rect, spaceID = FindZoneRect(mapID)
+	local continentID = nil
+	for _, continent in ipairs(CONTINENT_IDS) do
+		if IsUnderContinent(mapID, continent) then
+			continentID = continent
+			break
+		end
+	end
+	local entry = {
+		mapID = mapID,
+		name = type(info.name) == "string" and info.name or tostring(mapID),
+		mapType = info.mapType,
+		parent = info.parentMapID,
+		layer = layer,
+		files = files,
+		hasPainted = files ~= nil,
+		rect = rect,
+		spaceID = spaceID,
+		continentID = continentID
+	}
+	worldInfoCache[mapID] = entry
+	return entry
+end
+
+local function GetPlayerZonePos(mapID)
+	if C_Map == nil or C_Map.GetPlayerMapPosition == nil or mapID == nil then return nil end
+	local pos = C_Map.GetPlayerMapPosition(mapID, "player")
+	if pos == nil or pos.GetXY == nil then return nil end
+	local x, y = pos:GetXY()
+	if type(x) ~= "number" or type(y) ~= "number" or IsSecret(x) or IsSecret(y) then return nil end
+	if x <= 0 and y <= 0 then return nil end
+	return x, y
+end
+
+local function FindPlayerInterior(ML, instID, yardX, yardY)
+	if ML == nil or instID == nil or yardX == nil or yardY == nil then return nil end
+	if type(ML.interiorLayers) ~= "table" or type(ML.GetInteriors) ~= "function" or type(ML.GetInteriorTemplates) ~= "function" then return nil end
+	local bestKind, bestPlace, bestTiles, bestArea = nil, nil, nil, nil
+	for _, kind in ipairs(INTERIOR_KINDS) do
+		local spec = ML.interiorLayers[kind]
+		local list = spec ~= nil and ML.GetInteriors(spec, instID) or nil
+		local templates = spec ~= nil and ML.GetInteriorTemplates(spec) or nil
+		if type(list) == "table" and type(templates) == "table" then
+			for _, c in ipairs(list) do
+				local tiles = templates[c[1]]
+				if tiles ~= nil and yardX >= c[6] and yardX <= c[7] and yardY >= c[8] and yardY <= c[9] then
+					local area = (c[7] - c[6]) * (c[9] - c[8])
+					if bestPlace == nil or area < bestArea then
+						bestKind, bestPlace, bestTiles, bestArea = kind, c, tiles, area
+					end
+				end
+			end
+		end
+	end
+	if bestPlace == nil then return nil end
+	return bestKind, bestPlace, bestTiles
+end
+
+local function ResolveWorldContext()
+	if InInstance() then return nil end
+	local best = GetPlayerMapID()
+	if best == nil then return nil end
+	local chain = {}
+	local id = best
+	for _ = 1, 10 do
+		if id == nil or id == 0 then break end
+		tinsert(chain, id)
+		local info = C_Map ~= nil and C_Map.GetMapInfo ~= nil and C_Map.GetMapInfo(id) or nil
+		local parent = type(info) == "table" and info.parentMapID or nil
+		if parent == nil or parent == id or parent <= 0 then break end
+		id = parent
+	end
+	local painted, terrain = nil, nil
+	for _, mapID in ipairs(chain) do
+		local entry = GetWorldAppearance(mapID)
+		if entry ~= nil then
+			if entry.hasPainted and entry.rect ~= nil then
+				painted = entry
+				break
+			end
+			if terrain == nil and entry.continentID ~= nil and entry.rect ~= nil and entry.spaceID ~= nil then terrain = entry end
+		end
+	end
+	local chosen = painted or terrain
+	if chosen == nil then return nil end
+	local px, py = GetPlayerZonePos(chosen.mapID)
+	local ctx = {
+		mapID = chosen.mapID,
+		name = chosen.name,
+		artKind = painted ~= nil and "painted" or "terrain",
+		entry = chosen,
+		rect = chosen.rect,
+		spaceID = chosen.spaceID,
+		continentID = chosen.continentID,
+		px = px,
+		py = py
+	}
+	local ML = GetMinimapLayer()
+	if ML ~= nil and chosen.continentID ~= nil and px ~= nil and py ~= nil then
+		local instID = type(ML.instances) == "table" and ML.instances[chosen.continentID] or nil
+		local yardX, yardY = nil, nil
+		if instID ~= nil and C_Map ~= nil and C_Map.GetWorldPosFromMapPos ~= nil and CreateVector2D ~= nil then
+			local ok, _, pos = pcall(C_Map.GetWorldPosFromMapPos, chosen.mapID, CreateVector2D(px, py))
+			if ok and pos ~= nil and pos.GetXY ~= nil then
+				local x, y = pos:GetXY()
+				if type(x) == "number" and type(y) == "number" and not IsSecret(x) and not IsSecret(y) then yardX, yardY = x, y end
+			end
+		end
+		if instID ~= nil and yardX ~= nil and yardY ~= nil then
+			local kind, place, tiles = FindPlayerInterior(ML, instID, yardX, yardY)
+			if place ~= nil then
+				ctx.interiorKind, ctx.interiorPlace, ctx.interiorTiles = kind, place, tiles
+				ctx.interiorKey = kind .. ":" .. tostring(place[10]) .. ":" .. tostring(place[1])
+			end
+		end
+	end
+	return ctx
+end
+
+local function WorldFileSize(pixels)
+	local size = 16
+	while size < pixels do
+		size = size * 2
+	end
+	return size
+end
+
+local function WorldTilePixels(total, tile, index, count)
+	if index < count then return tile end
+	local pixels = total % tile
+	if pixels == 0 then pixels = tile end
+	return pixels
+end
+
+local function AddPaintedWorldTiles(out, entry)
+	local layer, files = entry.layer, entry.files
+	if layer == nil or files == nil then return end
+	local cols = math.ceil(layer.layerWidth / layer.tileWidth)
+	local rows = math.ceil(layer.layerHeight / layer.tileHeight)
+	for row = 1, rows do
+		local ph = WorldTilePixels(layer.layerHeight, layer.tileHeight, row, rows)
+		local fh = WorldFileSize(ph)
+		for col = 1, cols do
+			local fid = files[(row - 1) * cols + col]
+			if fid ~= nil and fid ~= 0 and not IsSecret(fid) then
+				local pw = WorldTilePixels(layer.layerWidth, layer.tileWidth, col, cols)
+				local fw = WorldFileSize(pw)
+				local x0 = layer.tileWidth * (col - 1) / layer.layerWidth
+				local y0 = layer.tileHeight * (row - 1) / layer.layerHeight
+				tinsert(out, {
+					fileID = fid,
+					x0 = x0,
+					y0 = y0,
+					x1 = (layer.tileWidth * (col - 1) + pw) / layer.layerWidth,
+					y1 = (layer.tileHeight * (row - 1) + ph) / layer.layerHeight,
+					u0 = 0,
+					v0 = 0,
+					u1 = pw / fw,
+					v1 = ph / fh
+				})
+			end
+		end
+	end
+end
+
+local function GetWorldTransform(ctx, ML)
+	if ML == nil or ctx.continentID == nil or type(ML.GetSources) ~= "function" or type(ML.GetTransform) ~= "function" then return nil, nil end
+	local list = ML.GetSources(ctx.continentID)
+	local source = type(list) == "table" and list[1] or nil
+	if source == nil then return nil, nil end
+	local transform = ML.GetTransform(source)
+	if transform == nil then return nil, nil end
+	return transform, source
+end
+
+local function AddTerrainWorldTiles(out, ctx, ML)
+	if ctx.rect == nil or type(ML.ToYards) ~= "function" or type(ML.ToWorld) ~= "function" then return end
+	local transform, source = GetWorldTransform(ctx, ML)
+	if transform == nil then return end
+	local tiles = type(ML.GetTiles) == "function" and ML.GetTiles(source.instance) or nil
+	local tile = ML.tile
+	if type(tiles) ~= "table" or type(tile) ~= "number" or tile <= 0 then return end
+	local left, right, top, bottom = ctx.rect[1], ctx.rect[2], ctx.rect[3], ctx.rect[4]
+	local yx1, yy1 = ML.ToYards(transform, left, top)
+	local yx2, yy2 = ML.ToYards(transform, right, bottom)
+	if yx1 == nil or yx2 == nil then return end
+	local minX, maxX = math.min(yx1, yx2), math.max(yx1, yx2)
+	local minY, maxY = math.min(yy1, yy2), math.max(yy1, yy2)
+	local x0 = math.max(0, math.floor(32 - maxY / tile))
+	local x1 = math.min(63, math.floor(32 - minY / tile))
+	local y0 = math.max(0, math.floor(32 - maxX / tile))
+	local y1 = math.min(63, math.floor(32 - minX / tile))
+	if x1 < x0 or y1 < y0 or (x1 - x0 + 1) * (y1 - y0 + 1) > 256 then return end
+	local function ToCanvas(u, v)
+		return (u - left) / (right - left), (v - top) / (bottom - top)
+	end
+	for tileX = x0, x1 do
+		for tileY = y0, y1 do
+			local fileID = tiles[tileX * 64 + tileY]
+			if fileID ~= nil and fileID ~= 0 and not IsSecret(fileID) then
+				local northX, westY = (32 - tileY) * tile, (32 - tileX) * tile
+				local u1, v1 = ML.ToWorld(transform, northX, westY)
+				local u2, v2 = ML.ToWorld(transform, northX - tile, westY - tile)
+				if u1 ~= nil and u2 ~= nil then
+					local ax, ay = ToCanvas(math.min(u1, u2), math.min(v1, v2))
+					local bx, by = ToCanvas(math.max(u1, u2), math.max(v1, v2))
+					tinsert(out, {
+						fileID = fileID,
+						x0 = ax,
+						y0 = ay,
+						x1 = bx,
+						y1 = by,
+						u0 = 0,
+						v0 = 0,
+						u1 = 1,
+						v1 = 1
+					})
+				end
+			end
+		end
+	end
+end
+
+local function AddInteriorWorldTiles(out, ctx, ML)
+	local c, tiles = ctx.interiorPlace, ctx.interiorTiles
+	if c == nil or tiles == nil or ctx.rect == nil or type(ML.ToWorld) ~= "function" then return end
+	local transform = GetWorldTransform(ctx, ML)
+	if transform == nil then return end
+	local ox, oy, cs, sn = c[2], c[3], c[4], c[5]
+	local left, right, top, bottom = ctx.rect[1], ctx.rect[2], ctx.rect[3], ctx.rect[4]
+	local function ToCanvas(wx, wy)
+		local u, v = ML.ToWorld(transform, wx, wy)
+		return (u - left) / (right - left), (v - top) / (bottom - top)
+	end
+	local minX, minY, maxX, maxY
+	for _, t in ipairs(tiles) do
+		local lx0, ly0, w, h = t[2], t[3], t[4], t[5]
+		if lx0 ~= nil and ly0 ~= nil and w ~= nil and h ~= nil and w > 0 and h > 0 and t[1] ~= nil then
+			local lx1, ly1 = lx0 + w, ly0 + h
+			local x00, y00 = ToCanvas(ox - (cs * lx0 - sn * ly1), oy - (sn * lx0 + cs * ly1))
+			local x10, y10 = ToCanvas(ox - (cs * lx1 - sn * ly1), oy - (sn * lx1 + cs * ly1))
+			local x01, y01 = ToCanvas(ox - (cs * lx0 - sn * ly0), oy - (sn * lx0 + cs * ly0))
+			local x11, y11 = x10 + x01 - x00, y10 + y01 - y00
+			local au, av = x10 - x00, x01 - x00
+			local bu, bv = y10 - y00, y01 - y00
+			local det = au * bv - av * bu
+			if math.abs(det) > 1e-12 then
+				local l = math.min(x00, x10, x01, x11)
+				local r = math.max(x00, x10, x01, x11)
+				local tp = math.min(y00, y10, y01, y11)
+				local bt = math.max(y00, y10, y01, y11)
+				if r > l and bt > tp then
+					local ulx, uly = (bv * (l - x00) - av * (tp - y00)) / det, (-bu * (l - x00) + au * (tp - y00)) / det
+					local llx, lly = (bv * (l - x00) - av * (bt - y00)) / det, (-bu * (l - x00) + au * (bt - y00)) / det
+					local urx, ury = (bv * (r - x00) - av * (tp - y00)) / det, (-bu * (r - x00) + au * (tp - y00)) / det
+					local lrx, lry = (bv * (r - x00) - av * (bt - y00)) / det, (-bu * (r - x00) + au * (bt - y00)) / det
+					tinsert(out, {
+						fileID = t[1],
+						x0 = l,
+						y0 = tp,
+						x1 = r,
+						y1 = bt,
+						quad = {ulx, uly, llx, lly, urx, ury, lrx, lry},
+						interior = true
+					})
+					if minX == nil or l < minX then minX = l end
+					if maxX == nil or r > maxX then maxX = r end
+					if minY == nil or tp < minY then minY = tp end
+					if maxY == nil or bt > maxY then maxY = bt end
+				end
+			end
+		end
+	end
+	if minX ~= nil then ctx.interiorRect = {minX, minY, maxX, maxY} end
+end
+
+local function BuildWorldTiles(ctx)
+	local out = {}
+	local ML = GetMinimapLayer()
+	if ctx.artKind == "painted" then
+		AddPaintedWorldTiles(out, ctx.entry)
+	elseif ML ~= nil then
+		AddTerrainWorldTiles(out, ctx, ML)
+	end
+	if ctx.interiorPlace ~= nil and ML ~= nil then AddInteriorWorldTiles(out, ctx, ML) end
+	world.rects = out
+	world.count = #out
+	for i = 1, #out do
+		local tile = out[i]
+		local tex = world.textures[i]
+		if tex == nil then
+			tex = worldFrame:CreateTexture(nil, "ARTWORK")
+			world.textures[i] = tex
+		end
+		if tile.interior then
+			tex:SetTexture(tile.fileID, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE", "LINEAR")
+			tex:SetTexCoord(tile.quad[1], tile.quad[2], tile.quad[3], tile.quad[4], tile.quad[5], tile.quad[6], tile.quad[7], tile.quad[8])
+		else
+			tex:SetTexture(tile.fileID, "CLAMP", "CLAMP", "LINEAR")
+			tex:SetTexCoord(tile.u0 or 0, tile.u1 or 1, tile.v0 or 0, tile.v1 or 1)
+		end
+		tex:Show()
+	end
+	for i = #out + 1, #world.textures do
+		world.textures[i]:Hide()
+	end
+end
+
+local function EnsureWorldArrow()
+	if worldArrow == nil and worldFrame ~= nil then
+		worldArrow = CreateFrame("Frame", nil, worldFrame)
+		worldArrow:SetSize(ARROW_SIZE, ARROW_SIZE)
+		worldArrow:SetFrameLevel((worldFrame:GetFrameLevel() or 1) + 2)
+		worldArrow:EnableMouse(false)
+		worldArrow.tex = worldArrow:CreateTexture(nil, "OVERLAY")
+		worldArrow.tex:SetAllPoints(worldArrow)
+		worldArrow.tex:SetTexture("Interface\\AddOns\\WildMaps\\shared\\InstanceMap\\player_pointer")
+		worldArrow:Hide()
+	end
+	return worldArrow
+end
+
+local function UpdateWorldArrow(aw, ah)
+	local arrow = EnsureWorldArrow()
+	if arrow == nil or worldFrame == nil or not worldFrame:IsShown() then return end
+	local px, py = world.px, world.py
+	if px == nil or py == nil or px < -0.05 or px > 1.05 or py < -0.05 or py > 1.05 then
+		if arrow:IsShown() then arrow:Hide() end
+		world.arrowX, world.arrowY = nil, nil
+		return
+	end
+	local ax, ay = px * aw, -py * ah
+	if world.arrowX == nil or math.abs(ax - world.arrowX) > 0.05 or math.abs(ay - world.arrowY) > 0.05 then
+		world.arrowX, world.arrowY = ax, ay
+		arrow:ClearAllPoints()
+		arrow:SetPoint("CENTER", worldFrame, "TOPLEFT", ax, ay)
+	end
+	local facing = nil
+	if GetPlayerFacing ~= nil then
+		local f = GetPlayerFacing()
+		if type(f) == "number" and not IsSecret(f) then facing = f end
+	end
+	if facing ~= nil and (world.arrowFacing == nil or math.abs(facing - world.arrowFacing) > 0.005) then
+		world.arrowFacing = facing
+		if arrow.tex ~= nil and arrow.tex.SetRotation ~= nil then arrow.tex:SetRotation(facing) end
+	end
+	if not arrow:IsShown() then arrow:Show() end
+end
+
+LayoutWorldArt = function(aw, ah)
+	if worldFrame == nil then return end
+	for i = 1, #world.rects do
+		local tile = world.rects[i]
+		local tex = world.textures[i]
+		if tex ~= nil then
+			tex:ClearAllPoints()
+			tex:SetPoint("TOPLEFT", worldFrame, "TOPLEFT", tile.x0 * aw, -tile.y0 * ah)
+			tex:SetSize(math.max(1, (tile.x1 - tile.x0) * aw), math.max(1, (tile.y1 - tile.y0) * ah))
+		end
+	end
+	UpdateWorldArrow(aw, ah)
+end
+
+local function ApplyWorldFit(rect)
+	if rect == nil or mapArea == nil then return end
+	local mw, mh = mapArea:GetWidth() or 0, mapArea:GetHeight() or 0
+	local bw, bh = view.baseW, view.baseH
+	if mw <= 1 or mh <= 1 or bw <= 1 or bh <= 1 then return end
+	local rw, rh = rect[3] - rect[1], rect[4] - rect[2]
+	if rw <= 0 or rh <= 0 then return end
+	local zoom = math.min(mw / (bw * rw), mh / (bh * rh)) * 0.92
+	zoom = math.min(ZOOM_MAX, math.max(1, zoom))
+	view.zoom = zoom
+	local aw, ah = bw * zoom, bh * zoom
+	local cx, cy = (rect[1] + rect[3]) * 0.5, (rect[2] + rect[4]) * 0.5
+	view.x = aw * (0.5 - cx)
+	view.y = ah * (cy - 0.5)
+	ApplyView()
+end
+
+local function WorldTitle(ctx)
+	local name = ctx.name or ""
+	if ctx.interiorPlace ~= nil and GetMinimapZoneText ~= nil then
+		local ok, text = pcall(GetMinimapZoneText)
+		if ok and type(text) == "string" and text ~= "" and not IsSecret(text) and text ~= name then return name .. " - " .. text end
+	end
+	return name
+end
+
+local function HideWorldVisuals()
+	world.active = false
+	world.key = nil
+	world.interiorKey = nil
+	world.count = 0
+	world.arrowX, world.arrowY, world.arrowFacing = nil, nil, nil
+	world.aw, world.ah = nil, nil
+	if worldArrow ~= nil and worldArrow:IsShown() then worldArrow:Hide() end
+	if worldFrame ~= nil and worldFrame:IsShown() then worldFrame:Hide() end
+	for i = 1, #world.textures do world.textures[i]:Hide() end
+	world.rects = {}
+end
+
+RefreshWorld = function()
+	if InInstance() then return end
+	local ctx = ResolveWorldContext()
+	if ctx == nil then
+		if world.active or (frame ~= nil and frame:IsShown()) then HideOverlay() end
+		return
+	end
+	if frame == nil then CreateOverlay() end
+	local stateKey = table.concat({
+		tostring(ctx.mapID),
+		tostring(ctx.artKind),
+		tostring(ctx.spaceID),
+		tostring(ctx.rect and ctx.rect[1]),
+		tostring(ctx.rect and ctx.rect[2]),
+		tostring(ctx.rect and ctx.rect[3]),
+		tostring(ctx.rect and ctx.rect[4]),
+		tostring(ctx.interiorKey)
+	}, "|")
+	local previousInterior = world.interiorKey
+	local changed = not world.active or world.key ~= stateKey
+	world.px, world.py = ctx.px, ctx.py
+	if changed then
+		world.key = stateKey
+		world.interiorKey = ctx.interiorKey
+		local width, height
+		if ctx.artKind == "painted" then
+			width, height = ctx.entry.layer.layerWidth, ctx.entry.layer.layerHeight
+		else
+			width = (ctx.rect[2] - ctx.rect[1]) * 1002
+			height = (ctx.rect[4] - ctx.rect[3]) * 668
+		end
+		shownInstance = "world:" .. tostring(ctx.mapID)
+		shownIndex = 1
+		shownInfo = {
+			key = shownInstance,
+			instanceID = ctx.mapID,
+			instance = ctx.name,
+			title = WorldTitle(ctx),
+			worldMode = true,
+			width = math.max(1, width),
+			height = math.max(1, height)
+		}
+		shownLevels = {shownInfo}
+		world.active = true
+		lastPinKey = nil
+		if pinSet ~= nil then pinSet:Hide() end
+		if art ~= nil then
+			if art:IsShown() then art:Hide() end
+			if art._d4TileLayer ~= nil and art._d4TileLayer:IsShown() then art._d4TileLayer:Hide() end
+		end
+		if D4.HideInstancePosArrow ~= nil then D4:HideInstancePosArrow(posArrow, OWNER_KEY) end
+		if D4.HideInstanceGroupPins ~= nil then D4:HideInstanceGroupPins(groupLayer) end
+		if lastInstance ~= nil then
+			lastInstance = nil
+			if D4.ResetInstanceAutoFloor ~= nil then D4:ResetInstanceAutoFloor(autoFloor) end
+		end
+		view.zoom, view.x, view.y = 1, 0, 0
+		view.drag = nil
+		if not frame:IsShown() then
+			frame:Show()
+			frame:Raise()
+		end
+		if not worldFrame:IsShown() then worldFrame:Show() end
+		BuildWorldTiles(ctx)
+		local fit = nil
+		if ctx.interiorRect ~= nil and previousInterior ~= ctx.interiorKey then fit = ctx.interiorRect end
+		UpdateHeader()
+		Layout()
+		if fit ~= nil then ApplyWorldFit(fit) end
+		UpdateWorldArrow(world.aw or view.baseW, world.ah or view.baseH)
+	else
+		UpdateWorldArrow(world.aw or view.baseW, world.ah or view.baseH)
+	end
+	if worldFrame ~= nil and not worldFrame:IsShown() then worldFrame:Show() end
+	if frame ~= nil and not frame:IsShown() then
+		frame:Show()
+		frame:Raise()
+	end
+end
+
+-- Minimap route --------------------------------------------------------------
+
+local function EnsureRouteDot(index)
+	if routeDots == nil then routeDots = {} end
+	local dot = routeDots[index]
+	if dot == nil then
+		dot = CreateFrame("Frame", nil, Minimap)
+		dot:SetSize(ROUTE_DOT_SIZE, ROUTE_DOT_SIZE)
+		dot:SetFrameLevel(10)
+		dot:EnableMouse(false)
+		dot.tex = dot:CreateTexture(nil, "OVERLAY")
+		dot.tex:SetAllPoints(dot)
+		dot.tex:SetColorTexture(1, 1, 1, 1)
+		dot:Hide()
+		routeDots[index] = dot
+	end
+	return dot
+end
+
+local function EnsureRouteMarker()
+	if routeMarker == nil and Minimap ~= nil then
+		routeMarker = CreateFrame("Frame", nil, Minimap)
+		routeMarker:SetSize(9, 9)
+		routeMarker:SetFrameLevel(11)
+		routeMarker:EnableMouse(false)
+		routeMarker.tex = routeMarker:CreateTexture(nil, "OVERLAY")
+		routeMarker.tex:SetAllPoints(routeMarker)
+		routeMarker.tex:SetColorTexture(1, 0.9, 0.35, 1)
+		if routeMarker.tex.SetRotation ~= nil then routeMarker.tex:SetRotation(math.pi / 4) end
+		routeMarker:Hide()
+	end
+	return routeMarker
+end
+
+local function ReleaseRoutePosition()
+	if D4.HideInstancePosArrow ~= nil then D4:HideInstancePosArrow(nil, MINIMAP_ROUTE_OWNER) end
+	if D4.ReleaseInstancePosition ~= nil then D4:ReleaseInstancePosition(MINIMAP_ROUTE_OWNER) end
+end
+
+HideMinimapRoute = function()
+	if routeDots ~= nil then
+		for i = 1, #routeDots do
+			if routeDots[i]:IsShown() then routeDots[i]:Hide() end
+		end
+	end
+	if routeMarker ~= nil and routeMarker:IsShown() then routeMarker:Hide() end
+	if routeKey ~= nil then
+		routeKey = nil
+		routeLast = nil
+		ReleaseRoutePosition()
+	end
+end
+
+local function BuildMinimapRouteState(info, routeInst)
+	if D4.InstanceRoute == nil or D4.InstanceRoute.GetRoutes == nil then return nil end
+	local routes = D4.InstanceRoute:GetRoutes(routeInst)
+	if type(routes) ~= "table" or #routes == 0 then return nil end
+	local route = D4.InstanceRoute.GetActiveRoute ~= nil and D4.InstanceRoute:GetActiveRoute(routeInst, nil) or routes[1]
+	if route == nil then return nil end
+	local artID = D4.ResolveInstanceArtID ~= nil and D4:ResolveInstanceArtID(info.key) or tonumber(info.key)
+	if artID == nil or D4.InstanceRoute.BuildViewState == nil then return nil end
+	local showFull = WildMaps.GetConfig ~= nil and WildMaps:GetConfig("INSTANCEPINS_ROUTEFULL", false) == true
+	local state = D4.InstanceRoute:BuildViewState(route, artID, nil, showFull, false)
+	if type(state) ~= "table" or type(state.segments) ~= "table" or #state.segments == 0 then return nil end
+	return state
+end
+
+UpdateMinimapRoute = function()
+		if not Enabled() or not MinimapRouteEnabled() or not InInstance() or Minimap == nil or (WildMaps.IsInstanceOverlayShown ~= nil and WildMaps:IsInstanceOverlayShown())
+
+		or (WildMaps.GetConfig ~= nil and WildMaps:GetConfig("INSTANCEPINS_ROUTE", true) == false) then
+		HideMinimapRoute()
+		return
+	end
+	local levels, instanceMapID = GetInstanceArt()
+	if levels == nil then
+		HideMinimapRoute()
+		return
+	end
+	local index = selected[instanceMapID] or (D4.GetDefaultInstanceFloorIndex ~= nil and D4:GetDefaultInstanceFloorIndex(levels) or 1)
+	if levels[index] == nil then index = 1 end
+	local nextIndex = D4.UpdateInstanceAutoFloor ~= nil and D4.UpdateInstanceAutoFloor(autoFloor, levels, index, MINIMAP_ROUTE_OWNER, PlayerPosEnabled()) or nil
+	if nextIndex ~= nil and levels[nextIndex] ~= nil then index = nextIndex end
+	local info = levels[index]
+	if info == nil then
+		HideMinimapRoute()
+		return
+	end
+	local routeInst = type(info.inst) == "table" and info.inst.id or info.instanceID or instanceMapID
+	local state = BuildMinimapRouteState(info, routeInst)
+	if state == nil then
+		HideMinimapRoute()
+		return
+	end
+	local bounds = WildMaps.GetInstanceArtBounds ~= nil and WildMaps:GetInstanceArtBounds(info.file or info.key) or nil
+	if bounds == nil then
+		HideMinimapRoute()
+		return
+	end
+	local instID = bounds[1] or routeInst
+	local wx, wy = nil, nil
+	if WildMaps.GetLiveInstancePosition ~= nil then wx, wy = WildMaps:GetLiveInstancePosition(MINIMAP_ROUTE_OWNER, instID, true) end
+	if wx == nil or wy == nil then
+		HideMinimapRoute()
+		return
+	end
+	routeKey = tostring(instanceMapID) .. ":" .. tostring(info.key)
+	local width = Minimap:GetWidth() or 0
+	local yards = WildMaps.GetMinimapYards ~= nil and WildMaps:GetMinimapYards() or nil
+	if width <= 0 or yards == nil or yards <= 0 then
+		HideMinimapRoute()
+		return
+	end
+	local scale = width / yards
+	local radius = width * 0.5
+	local facing = 0
+	if WildMaps.GetCVar ~= nil and WildMaps:GetCVar("rotateMinimap") == "1" and GetPlayerFacing ~= nil then
+		local f = GetPlayerFacing()
+		if type(f) == "number" and not IsSecret(f) then facing = f end
+	end
+	local cosF, sinF = math.cos(facing), math.sin(facing)
+	local function ToMinimap(u, v)
+		if D4.InstanceArtWorld == nil then return nil, nil end
+		local tx, ty = D4:InstanceArtWorld(bounds, u, v)
+		if tx == nil or ty == nil then return nil, nil end
+		local dx, dy = tx - wx, ty - wy
+		return -(dy * cosF - dx * sinF) * scale, (dx * cosF + dy * sinF) * scale
+	end
+	local segments = state.segments
+	local total, dots = #segments, 0
+	for si = 1, total do
+		local seg = segments[si]
+		if seg.x1 ~= nil and seg.y1 ~= nil and seg.x2 ~= nil and seg.y2 ~= nil then
+			local ax, ay = ToMinimap(seg.x1, seg.y1)
+			local bx, by = ToMinimap(seg.x2, seg.y2)
+			if ax ~= nil and bx ~= nil then
+				local pxLen = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+				local steps = math.max(1, math.ceil(pxLen / ROUTE_DOT_SPACING))
+				local r, g, b, a = 1, 0.82, 0.15, 0.95
+				if seg.status == "done" then r, g, b, a = 0.4, 0.75, 0.4, 0.8 elseif seg.status == "future" then r, g, b, a = 0.85, 0.75, 0.45, 0.55 end
+				for step = 0, steps - 1 do
+					if dots >= ROUTE_MAX_DOTS then break end
+					local t = step / steps
+					local sx = ax + (bx - ax) * t
+					local sy = ay + (by - ay) * t
+					if sx * sx + sy * sy <= (radius - 2) * (radius - 2) then
+						dots = dots + 1
+						local dot = EnsureRouteDot(dots)
+						dot:ClearAllPoints()
+						dot:SetPoint("CENTER", Minimap, "CENTER", sx, sy)
+						dot.tex:SetVertexColor(r, g, b, a)
+						if not dot:IsShown() then dot:Show() end
+					end
+				end
+			end
+		end
+	end
+	if routeDots ~= nil then
+		for i = dots + 1, #routeDots do
+			if routeDots[i]:IsShown() then routeDots[i]:Hide() end
+		end
+	end
+	local markerSeg = nil
+	for si = 1, total do
+		if segments[si].status == "active" then markerSeg = segments[si] end
+	end
+	if markerSeg == nil then markerSeg = segments[total] end
+	local marker = EnsureRouteMarker()
+	if marker ~= nil and markerSeg ~= nil and markerSeg.x2 ~= nil and markerSeg.y2 ~= nil then
+		local mx, my = ToMinimap(markerSeg.x2, markerSeg.y2)
+		if mx ~= nil and mx * mx + my * my <= (radius - 3) * (radius - 3) then
+			marker:ClearAllPoints()
+			marker:SetPoint("CENTER", Minimap, "CENTER", mx, my)
+			if not marker:IsShown() then marker:Show() end
+		elseif marker:IsShown() then
+			marker:Hide()
+		end
+	elseif marker ~= nil and marker:IsShown() then
+		marker:Hide()
+	end
+end
+
+local function EnsureRouteTicker()
+	if routeTicker ~= nil then return routeTicker end
+	routeTicker = CreateFrame("Frame")
+	routeTicker.elapsed = 0
+	routeTicker:SetScript("OnUpdate", function(self, elapsed)
+		self.elapsed = self.elapsed + elapsed
+		if self.elapsed < ROUTE_UPDATE_INTERVAL then return end
+		self.elapsed = 0
+		if UpdateMinimapRoute ~= nil then UpdateMinimapRoute() end
+	end)
+	return routeTicker
+end
+
+function WildMaps:RefreshInstanceOverlayMinimapRoute()
+	HideMinimapRoute()
+	if UpdateMinimapRoute ~= nil then UpdateMinimapRoute() end
+end
+
+UpdateAutoOpen = function()
+	if not Enabled() then return end
+	if InInstance() then
+		if GetInstanceArt() == nil then return end
+		if AutoOpenEnabled() and not IsOpenWanted() then
+			SetOpenWanted(true)
+			autoOpened = true
+		end
+	elseif autoOpened then
+		autoOpened = false
+		if IsOpenWanted() then
+			SetOpenWanted(false)
+			HideOverlay()
+		end
+	end
+end
+
+HideOverlay = function()
 	view.drag = nil
 	sizing = nil
 	if frame ~= nil and frame:IsShown() then frame:Hide() end
 	if pinSet ~= nil then pinSet:Hide() end
 	if D4.HideInstancePosArrow ~= nil then D4:HideInstancePosArrow(posArrow, OWNER_KEY) end
 	if D4.HideInstanceGroupPins ~= nil then D4:HideInstanceGroupPins(groupLayer) end
+	if world.active or (worldFrame ~= nil and worldFrame:IsShown()) then HideWorldVisuals() end
 	shownLevels, shownIndex, shownInstance, shownInfo = nil, nil, nil, nil
 	lastPinKey = nil
+	if UpdateMinimapRoute ~= nil then UpdateMinimapRoute() end
 end
 
 Refresh = function()
@@ -628,6 +1462,11 @@ Refresh = function()
 	end
 	local levels, instanceMapID = GetInstanceArt()
 	if levels == nil then
+		if instanceMapID == nil then
+			RefreshWorld()
+			return
+		end
+		if world.active then HideWorldVisuals() end
 		if lastInstance ~= nil then
 			lastInstance = nil
 			if D4.ResetInstanceAutoFloor ~= nil then D4:ResetInstanceAutoFloor(autoFloor) end
@@ -635,6 +1474,7 @@ Refresh = function()
 		if frame ~= nil and frame:IsShown() then HideOverlay() end
 		return
 	end
+	if world.active then HideWorldVisuals() end
 	if lastInstance ~= instanceMapID then
 		lastInstance = instanceMapID
 		if D4.ResetInstanceAutoFloor ~= nil then D4:ResetInstanceAutoFloor(autoFloor) end
@@ -680,13 +1520,17 @@ local function ToggleOverlay()
 	local levels, instanceMapID = GetInstanceArt()
 	if levels == nil then
 		if instanceMapID == nil then
-			WildMaps:INFO(Translate("LID_INSTANCEOVERLAYNOINSTANCE", "The dungeon overlay map only shows inside a dungeon or raid."))
+			if ResolveWorldContext() == nil then
+				WildMaps:INFO(Translate("LID_INSTANCEOVERLAYNOZONEMAP", "No map available for this area."))
+				return
+			end
 		else
 			WildMaps:INFO(Translate("LID_INSTANCEOVERLAYNOART", "No own map for this instance."))
+			return
 		end
-		return
 	end
 	local open = not IsOpenWanted()
+	if InInstance() then autoOpened = false end
 	SetOpenWanted(open)
 	if open then
 		Refresh()
@@ -694,6 +1538,7 @@ local function ToggleOverlay()
 	else
 		HideOverlay()
 	end
+	if UpdateMinimapRoute ~= nil then UpdateMinimapRoute() end
 end
 
 function WildMaps:IsInstanceOverlayShown()
@@ -766,10 +1611,12 @@ function WildMaps:RefreshInstanceOverlay()
 	UpdateWorldMapButton()
 	if not Enabled() then
 		if frame ~= nil and frame:IsShown() then HideOverlay() end
+		if UpdateMinimapRoute ~= nil then UpdateMinimapRoute() end
 		return
 	end
 	lastPinKey = nil
 	Refresh()
+	if UpdateMinimapRoute ~= nil then UpdateMinimapRoute() end
 end
 
 if _G["BINDING_HEADER_WILDMAPS"] == nil then
@@ -788,8 +1635,13 @@ events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
-events:SetScript("OnEvent", function()
+events:SetScript("OnEvent", function(_, event)
+	if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+		if UpdateAutoOpen ~= nil then UpdateAutoOpen() end
+	end
 	if not IsOpenWanted() then return end
 	lastPinKey = nil
 	Refresh()
 end)
+
+if EnsureRouteTicker ~= nil then EnsureRouteTicker() end

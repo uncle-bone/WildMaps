@@ -1464,6 +1464,8 @@ function WildMaps:InitSetting()
 	if WildMaps.HasAzerothNoText ~= nil and WildMaps:HasAzerothNoText() then AddTooltip(AddCheckbox("WORLDMAPAZEROTHNOTEXT", true, function() if WildMaps.RefreshZoneDetail ~= nil then WildMaps:RefreshZoneDetail() end end, nil, "2026-12-23"), "LID_WORLDMAPAZEROTHNOTEXT", "LID_WORLDMAPAZEROTHNOTEXTDESC") end
 	if WildMaps.HasZephrasShortcut ~= nil and WildMaps:HasZephrasShortcut() then AddTooltip(AddCheckbox("WORLDMAPZEPHRAS", false, function() if WildMaps.RefreshZoneDetail ~= nil then WildMaps:RefreshZoneDetail() end end, nil, "2026-12-23"), "LID_WORLDMAPZEPHRAS", "LID_WORLDMAPZEPHRASDESC") end
 	if wheelZoomAvailable then AddCheckbox("WORLDMAPZOOM", true, nil, nil, "2026-10-08") end
+	if WildMaps.RefreshMapSearch ~= nil then AddTooltip(AddCheckbox("MAPSEARCH", true, function() WildMaps:RefreshMapSearch() end, "LID_MAPSEARCHSETTING", "2026-12-25"), "LID_MAPSEARCHSETTING", "LID_MAPSEARCHSETTINGDESC") end
+	if WildMaps.RefreshZoneLeftPanel ~= nil then AddTooltip(AddCheckbox("ZONELEFTPANEL", true, function() WildMaps:RefreshZoneLeftPanel() end, "LID_ZONELEFTPANEL", "2026-12-25"), "LID_ZONELEFTPANEL", "LID_ZONELEFTPANELDESC") end
 	WildMaps:GetMapViewMode()
 	AddTooltip(
 		AddDropdown(
@@ -1843,6 +1845,12 @@ function WildMaps:InitSetting()
 		AddTooltip(AddCheckbox("INSTANCEOVERLAY", true, function()
 			if WildMaps.RefreshInstanceOverlay ~= nil then WildMaps:RefreshInstanceOverlay() end
 		end, nil, "2026-12-23"), "LID_INSTANCEOVERLAY", "LID_INSTANCEOVERLAYDESC")
+		AddTooltip(AddCheckbox("INSTANCEOVERLAYAUTOOPEN", true, function()
+			if WildMaps.RefreshInstanceOverlay ~= nil then WildMaps:RefreshInstanceOverlay() end
+		end, nil, "2026-12-25"), "LID_INSTANCEOVERLAYAUTOOPEN", "LID_INSTANCEOVERLAYAUTOOPENDESC")
+		AddTooltip(AddCheckbox("INSTANCEOVERLAYMINIMAPROUTE", true, function()
+			if WildMaps.RefreshInstanceOverlayMinimapRoute ~= nil then WildMaps:RefreshInstanceOverlayMinimapRoute() end
+		end, nil, "2026-12-25"), "LID_INSTANCEOVERLAYMINIMAPROUTE", "LID_INSTANCEOVERLAYMINIMAPROUTEDESC")
 		AddTooltip(AddSharedCheckbox("INSTANCEMAPTOOLBAR", "LID_INSTANCEMAPTOOLBAR", "2026-12-17"), "LID_INSTANCEMAPTOOLBAR", "LID_INSTANCEMAPTOOLBARDESC")
 		AddTooltip(AddSharedCheckbox("INSTANCEMAPGROUPLIST", "LID_INSTANCEMAPGROUPLIST", "2026-12-17"), "LID_INSTANCEMAPGROUPLIST", "LID_INSTANCEMAPGROUPLISTDESC")
 		AddSharedCheckbox("INSTANCEPINS_BOSS", "LID_SHOWBOSSPINS", ADDED_1004)
