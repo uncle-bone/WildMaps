@@ -1465,7 +1465,6 @@ function WildMaps:InitSetting()
 	if WildMaps.HasZephrasShortcut ~= nil and WildMaps:HasZephrasShortcut() then AddTooltip(AddCheckbox("WORLDMAPZEPHRAS", false, function() if WildMaps.RefreshZoneDetail ~= nil then WildMaps:RefreshZoneDetail() end end, nil, "2026-12-23"), "LID_WORLDMAPZEPHRAS", "LID_WORLDMAPZEPHRASDESC") end
 	if wheelZoomAvailable then AddCheckbox("WORLDMAPZOOM", true, nil, nil, "2026-10-08") end
 	if WildMaps.RefreshMapSearch ~= nil then AddTooltip(AddCheckbox("MAPSEARCH", true, function() WildMaps:RefreshMapSearch() end, "LID_MAPSEARCHSETTING", "2026-12-25"), "LID_MAPSEARCHSETTING", "LID_MAPSEARCHSETTINGDESC") end
-	if WildMaps.RefreshZoneLeftPanel ~= nil then AddTooltip(AddCheckbox("ZONELEFTPANEL", true, function() WildMaps:RefreshZoneLeftPanel() end, "LID_ZONELEFTPANEL", "2026-12-25"), "LID_ZONELEFTPANEL", "LID_ZONELEFTPANELDESC") end
 	WildMaps:GetMapViewMode()
 	AddTooltip(
 		AddDropdown(

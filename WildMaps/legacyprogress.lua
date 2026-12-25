@@ -90,6 +90,17 @@ local Legacy = {
 	foundExplore = {},
 }
 
+local function IsCriteriaDoneByMe(completed, charName, wasEarnedByMe)
+	if completed ~= true then return false end
+	if wasEarnedByMe == false then return false end
+	if type(charName) == "string" and charName ~= "" and UnitName ~= nil then
+		local playerName = UnitName("player")
+		if type(playerName) == "string" and playerName ~= "" and charName ~= playerName then return false end
+	end
+
+	return true
+end
+
 function Legacy.DungeonAtlas()
 	if C_Texture == nil or C_Texture.GetAtlasInfo == nil then return nil end
 	for _, atlas in ipairs(Legacy.dungeonAtlases) do
@@ -150,11 +161,10 @@ function Legacy.GetExploreProgress(zoneID)
 	if not ok or id == nil then return nil end
 	local total = GetAchievementNumCriteria(achievementID) or 0
 	if total <= 0 then return nil end
-	local allDone = completed and wasEarnedByMe ~= false
 	local progress = {done = 0, total = total, icon = icon, items = {}}
 	for index = 1, total do
-		local name, _, criteriaDone = GetAchievementCriteriaInfo(achievementID, index)
-		local itemDone = allDone or criteriaDone == true
+		local name, _, criteriaDone, _, _, charName = GetAchievementCriteriaInfo(achievementID, index)
+		local itemDone = IsCriteriaDoneByMe(criteriaDone, charName, wasEarnedByMe)
 		if itemDone then progress.done = progress.done + 1 end
 		tinsert(progress.items, {name = name or "?", done = itemDone})
 	end
@@ -298,17 +308,17 @@ function Legacy.ScanDungeons()
 	if Legacy.dungeonState ~= nil then return Legacy.dungeonState end
 	local state = {found = {}, done = {}, names = {}, order = {}}
 	for _, achievementID in ipairs(Legacy.dungeonAchievements) do
-		local ok, id, _, _, _, _, _, _, _, _, icon = pcall(GetAchievementInfo, achievementID)
+		local ok, id, _, _, _, _, _, _, _, _, icon, _, _, wasEarnedByMe = pcall(GetAchievementInfo, achievementID)
 		if ok and id ~= nil and GetAchievementNumCriteria ~= nil then
 			state.icon = state.icon or icon
 			for index = 1, GetAchievementNumCriteria(achievementID) or 0 do
-				local name, _, completed, _, _, _, _, assetID, _, criteriaID = GetAchievementCriteriaInfo(achievementID, index)
+				local name, _, completed, _, _, charName, _, assetID, _, criteriaID = GetAchievementCriteriaInfo(achievementID, index)
 				local dungeon = Legacy.MatchDungeon(criteriaID, assetID)
 				if dungeon ~= nil then
 					if not state.found[dungeon] then tinsert(state.order, dungeon) end
 					state.found[dungeon] = true
 					state.names[dungeon] = state.names[dungeon] or name
-					if completed then state.done[dungeon] = true end
+					if IsCriteriaDoneByMe(completed, charName, wasEarnedByMe) then state.done[dungeon] = true end
 				end
 			end
 		end

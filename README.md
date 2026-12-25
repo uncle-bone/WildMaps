@@ -2,7 +2,7 @@
 
 WildMaps is a world map addon for World of Warcraft Forever (interface 16001).
 
-It adds a terrain map mode, painted zone maps, quest areas, markers, addon pins, routes, dungeon maps, a map search box, a "what's left here?" zone panel, an overlay map for instances, zones and caves, and more. Use `/wildmaps` to open the settings.
+It adds a terrain map mode, painted zone maps, quest areas, markers, addon pins, routes, dungeon maps, a map search box, an overlay map for instances, zones and caves, and more. Use `/wildmaps` to open the settings.
 
 ## Downloads
 
@@ -10,7 +10,7 @@ Install one of these addon folders in your `Interface/AddOns` folder. Do not ins
 
 ### 1. WildMaps (required)
 
-- [WildMaps 1.5.0](https://github.com/uncle-bone/WildMaps/releases/latest/download/WildMaps-1.5.0.zip)
+- [WildMaps 1.5.1](https://github.com/uncle-bone/WildMaps/releases/latest/download/WildMaps-1.5.1.zip)
 
 This is the stable release of the WildMaps addon. It includes the Nintendo 3D map style.
 
