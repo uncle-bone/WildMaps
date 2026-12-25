@@ -218,6 +218,7 @@ end
 local function RefreshPin(pin)
 	ClearPin(pin)
 	if not IsEnabled() then return end
+	if WildMaps.IsZoneDetailBlizzardHidden ~= nil and WildMaps:IsZoneDetailBlizzardHidden() then return end
 	local state = GetState(pin)
 	local map = pin:GetMap()
 	local mapID = map and map:GetMapID()

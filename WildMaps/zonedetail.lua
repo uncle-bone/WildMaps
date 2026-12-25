@@ -1836,10 +1836,16 @@ local function SyncBlizzardArt()
 	local terrainCovers = container ~= nil and container:IsShown() and container.built == MODE_AREAS and style ~= "MAP" and (MinimapLayer.alpha or 0) >= 0.99
 	local hide = overlayCovers or cityDetail or terrainCovers or container ~= nil and container:IsShown() and container.built == MODE_FULL and (not container.cityMode or embeddedStyle ~= nil)
 	local terrainLevel = MinimapLayer.frame and MinimapLayer.frame:GetFrameLevel()
-	if container and container:IsShown() and not hide and MinimapLayer.frame then
+	if container and container:IsShown() and MinimapLayer.frame then
 		local level = container:GetFrameLevel() + 4
 		for pin in WorldMapFrame:EnumeratePinsByTemplate("MapExplorationPinTemplate") do
 			level = math.max(level, pin:GetFrameLevel() + 1)
+			if not pin.wildmapsArtHooked and pin.HookScript ~= nil then
+				pin.wildmapsArtHooked = true
+				pin:HookScript("OnShow", function(self)
+					if container ~= nil and container.blizzardHidden and (self.IsForbidden == nil or not self:IsForbidden()) then self:Hide() end
+				end)
+			end
 		end
 
 		if MinimapLayer.frame:GetFrameLevel() ~= level then MinimapLayer.frame:SetFrameLevel(level) end
@@ -1874,8 +1880,23 @@ local function SyncBlizzardArt()
 
 		return
 	end
-	if hide == container.blizzardHidden and not base.blizzardArtDirty then return end
+	if hide == container.blizzardHidden and not base.blizzardArtDirty then
+		if hide then
+			if WorldMapFrame.detailLayerPool ~= nil then
+				for layer in WorldMapFrame.detailLayerPool:EnumerateActive() do
+					if layer:IsShown() then layer:SetShown(false) end
+				end
+			end
+
+			for pin in WorldMapFrame:EnumeratePinsByTemplate("MapExplorationPinTemplate") do
+				if pin:IsShown() then pin:SetShown(false) end
+			end
+		end
+
+		return
+	end
 	base.blizzardArtDirty = false
+	local wasHidden = container.blizzardHidden
 	container.blizzardHidden = hide
 	if WorldMapFrame.detailLayerPool ~= nil then
 		for layer in WorldMapFrame.detailLayerPool:EnumerateActive() do
@@ -1888,12 +1909,17 @@ local function SyncBlizzardArt()
 	for pin in WorldMapFrame:EnumeratePinsByTemplate("MapExplorationPinTemplate") do
 		if pin:IsShown() == hide then pin:SetShown(not hide) end
 	end
+
+	if hide ~= wasHidden and WildMaps.RefreshReveal ~= nil then WildMaps:RefreshReveal() end
 end
 
 Build = WildMaps.Profile("ZoneDetail.Build", Build)
 Layout = WildMaps.Profile("ZoneDetail.Layout", Layout)
 ShowBase = WildMaps.Profile("ZoneDetail.ShowBase", ShowBase)
 SyncBlizzardArt = WildMaps.Profile("ZoneDetail.SyncBlizzardArt", SyncBlizzardArt)
+function WildMaps:IsZoneDetailBlizzardHidden()
+	return container ~= nil and container.blizzardHidden == true
+end
 function base.ApplyLevels(level, embedded)
 	if MinimapLayer.frame == nil then
 		MinimapLayer.frame = CreateFrame("FRAME", nil, container)
