@@ -2057,6 +2057,7 @@ function Convergence.AddReceived(mapID, variant, x, y, rect, weight, sender)
 end
 
 function Convergence.Send(message, chatType, target)
+	if WildMaps.Comm ~= nil and WildMaps.Comm.IsMuted ~= nil and WildMaps.Comm.IsMuted("convergences") then return false end
 	if C_ChatInfo == nil or C_ChatInfo.SendAddonMessage == nil then return false end
 	local ok, result = pcall(C_ChatInfo.SendAddonMessage, Convergence.prefix, message, chatType, target)
 
@@ -2594,15 +2595,36 @@ function WildMaps:GetConvergencePins(mapID)
 	return list
 end
 
+local profiledMaybeScan = nil
+
+function Convergence.SyncScanTicker()
+	if Convergence.scanFrame == nil or C_Timer == nil or C_Timer.NewTicker == nil then return end
+	local want = WildMaps:IsSkyborne() and Convergence.CanScan() and not (IsInInstance ~= nil and IsInInstance())
+	if want then
+		if Convergence.scanTicker == nil then Convergence.scanTicker = C_Timer.NewTicker(Convergence.scanInterval, profiledMaybeScan) end
+	else
+		if Convergence.scanTicker ~= nil then
+			Convergence.scanTicker:Cancel()
+			Convergence.scanTicker = nil
+		end
+
+		Convergence.StopScan()
+	end
+end
+
 Convergence.loginFrame = CreateFrame("FRAME")
 Convergence.loginFrame:RegisterEvent("PLAYER_LOGIN")
-Convergence.loginFrame:SetScript("OnEvent", Convergence.MergeWowhead)
+Convergence.loginFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+Convergence.loginFrame:SetScript("OnEvent", WildMaps.ProfileEvent("convergences LoginOnEvent", function(_, event)
+	if event == "PLAYER_LOGIN" then Convergence.MergeWowhead() end
+	Convergence.SyncScanTicker()
+end))
 if GameTooltip ~= nil and GameTooltip.SetMinimapMouseover ~= nil then hooksecurefunc(GameTooltip, "SetMinimapMouseover", WildMaps.Profile("convergences minimap mouseover", Convergence.OnMinimapMouseover)) end
 if WildMaps:IsForever() and Minimap ~= nil and C_Timer ~= nil and C_Timer.NewTicker ~= nil then
 	Convergence.scanFrame = CreateFrame("FRAME")
 	Convergence.scanFrame:Hide()
 	Convergence.scanFrame:SetScript("OnUpdate", WildMaps.Profile("convergences OnScanUpdate", Convergence.OnScanUpdate))
-	C_Timer.NewTicker(Convergence.scanInterval, WildMaps.Profile("convergences MaybeScan", Convergence.MaybeScan))
+	profiledMaybeScan = WildMaps.Profile("convergences MaybeScan", Convergence.MaybeScan)
 end
 
 if WildMaps:IsForever() and C_ChatInfo ~= nil and C_ChatInfo.RegisterAddonMessagePrefix ~= nil then

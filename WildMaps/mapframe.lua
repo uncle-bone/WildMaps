@@ -27,8 +27,8 @@ local blizzardPoint = nil
 local grip = nil
 local scrollBarsShifted = false
 local fader = nil
-local fullscreenWasMaximized
-local fullscreenState = nil
+local fullscreenApplied = false
+local fullscreenRestore = nil
 local dragRegions = {"BorderFrame", "TitleCanvasSpacerFrame", "MiniBorderFrame"}
 function WildMaps:GetCursorUi()
 	local x, y = GetCursorPosition()
@@ -46,7 +46,7 @@ local function MoveEnabled()
 end
 
 local function ScaleEnabled()
-	return not WildMaps:IsWorldMapByOneForAll() and not WildMaps:IsWorldMapByDaylight() and IsEnabled("WORLDMAPSCALE")
+	return not WildMaps:IsWorldMapByDaylight() and IsEnabled("WORLDMAPSCALE")
 end
 
 local function IsMaximized()
@@ -87,8 +87,14 @@ end
 
 local function SetPos(left, top)
 	local k = ToUi()
+	if k == nil or k <= 0 then return end
+	local x, y = left / k, top / k
+	if frame:GetNumPoints() == 1 then
+		local point, relativeTo, relativePoint, curX, curY = frame:GetPoint(1)
+		if point == "TOPLEFT" and relativeTo == UIParent and relativePoint == "BOTTOMLEFT" and type(curX) == "number" and type(curY) == "number" and not WildMaps:IsSecret(curX) and not WildMaps:IsSecret(curY) and math.abs(curX - x) < 0.01 and math.abs(curY - y) < 0.01 then return end
+	end
 	frame:ClearAllPoints()
-	frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left / k, top / k)
+	frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
 end
 
 local function GetUnitSize()
@@ -153,7 +159,10 @@ function WildMaps:IsGamepadUI()
 end
 
 function MAP_SIZE.CanResize()
-	return not MAP_SIZE.ClassicUI() and not WildMaps:IsGamepadUI() and not WildMaps:IsWorldMapByDaylight() and frame.minimizedWidth ~= nil and frame.minimizedHeight ~= nil and not IsMaximized()
+	if MAP_SIZE.ClassicUI() or WildMaps:IsGamepadUI() or WildMaps:IsWorldMapByDaylight() then return false end
+	if IsMaximized() then return frame.MiniBorderFrame == nil and not WildMaps:IsWorldMapFullscreen() end
+
+	return frame.minimizedWidth ~= nil and frame.minimizedHeight ~= nil
 end
 
 function MAP_SIZE.QuestExtra()
@@ -163,7 +172,8 @@ function MAP_SIZE.QuestExtra()
 end
 
 function MAP_SIZE.Get()
-	local size = MAUTTAB["WORLDMAPSIZE"]
+	local key = IsMaximized() and "WORLDMAPMAXIMIZEDSIZE" or "WORLDMAPSIZE"
+	local size = MAUTTAB[key]
 	if not ScaleEnabled() or not MAP_SIZE.CanResize() or type(size) ~= "table" or size.w == nil or size.h == nil then return nil end
 
 	return size.w, size.h
@@ -285,7 +295,6 @@ function MAP_SIZE.RaiseButtons(custom)
 	if arrow ~= nil then
 		tinsert(buttons, arrow.MaximizeButton)
 		tinsert(buttons, arrow.MinimizeButton)
-		tinsert(buttons, WildMaps.FullscreenButton)
 	end
 	for _, button in pairs(buttons) do
 		if button ~= nil and button:GetFrameLevel() < level and not (InCombatLockdown() and button:IsProtected()) then button:SetFrameLevel(level) end
@@ -296,7 +305,6 @@ end
 function MAP_SIZE.LayoutBorder()
 	if WildMaps:IsWorldMapByDaylight() then
 		if MAP_SIZE.border ~= nil then MAP_SIZE.border:Hide() end
-		if WildMaps.LayoutWorldMapFullscreenButton ~= nil then WildMaps:LayoutWorldMapFullscreenButton() end
 		if WildMaps.LayoutMapMenuButton ~= nil then WildMaps:LayoutMapMenuButton() end
 
 		return
@@ -445,13 +453,33 @@ function MAP_SIZE.CheckCanvas()
 	local container = frame.ScrollContainer
 	local base = container and container.baseScale
 	if base ~= nil and not (base > 0 and base < math.huge) then MAP_SIZE.canvasPending = true end
-	if WildMaps.smoothZoomTaintFree and not MAP_SIZE.canvasPending and (MAP_SIZE.custom or WildMaps:IsWorldMapFullscreen()) and WildMaps.NeedsCanvasSyncTaintFree ~= nil and WildMaps:NeedsCanvasSyncTaintFree(container) then MAP_SIZE.canvasPending = true end
+	if WildMaps.smoothZoomTaintFree and not MAP_SIZE.canvasPending and (MAP_SIZE.custom or MAP_SIZE.maximizedCustom or WildMaps:IsWorldMapFullscreen()) and WildMaps.NeedsCanvasSyncTaintFree ~= nil and WildMaps:NeedsCanvasSyncTaintFree(container) then MAP_SIZE.canvasPending = true end
 	if MAP_SIZE.canvasPending then MAP_SIZE.SyncCanvas() end
 end
 
 function MAP_SIZE.Apply()
 	if not MAP_SIZE.CanResize() then return end
+	local maxMode = IsMaximized()
 	local w, h = MAP_SIZE.Get()
+	if maxMode then
+		if not MAP_SIZE.maximizedCustom then
+			local fw, fh = frame:GetWidth(), frame:GetHeight()
+			if type(fw) == "number" and type(fh) == "number" and fw > 0 and fh > 0 then
+				MAP_SIZE.maximizedDefaultW, MAP_SIZE.maximizedDefaultH = fw, fh
+			end
+		end
+		if w ~= nil then
+			MAP_SIZE.maximizedCustom = true
+			MAP_SIZE.Set(MAP_SIZE.Clamp(w, h))
+		elseif MAP_SIZE.maximizedCustom then
+			MAP_SIZE.maximizedCustom = false
+			if MAP_SIZE.maximizedDefaultW ~= nil and MAP_SIZE.maximizedDefaultH ~= nil then MAP_SIZE.Set(MAP_SIZE.maximizedDefaultW, MAP_SIZE.maximizedDefaultH) end
+			MAP_SIZE.LayoutBorder()
+		end
+
+		return
+	end
+
 	if w ~= nil then
 		MAP_SIZE.custom = true
 		MAP_SIZE.Set(MAP_SIZE.Clamp(w, h))
@@ -471,7 +499,7 @@ function WildMaps:LayoutQuestDetails(inset)
 	if InCombatLockdown() and (details:IsProtected() or details.ScrollFrame:IsProtected()) then return end
 	if MAP_SIZE.detailsHeight == nil then MAP_SIZE.detailsHeight, MAP_SIZE.detailsScrollHeight = details:GetHeight(), details.ScrollFrame:GetHeight() end
 	local delta = -MAP_SIZE.detailsInset
-	if MAP_SIZE.custom and MAP_SIZE.CanResize() then delta = delta + frame:GetHeight() - frame.minimizedHeight end
+	if MAP_SIZE.custom and not IsMaximized() and MAP_SIZE.CanResize() then delta = delta + frame:GetHeight() - frame.minimizedHeight end
 	details:SetHeight(max(1, MAP_SIZE.detailsHeight + delta))
 	details.ScrollFrame:SetHeight(max(1, MAP_SIZE.detailsScrollHeight + delta))
 	local bg = details.Bg
@@ -563,7 +591,7 @@ end
 
 local function UpdateGrip()
 	if grip == nil then return end
-	if foreign or not ScaleEnabled() or IsMaximized() or WildMaps:IsWorldMapFullscreen() then
+	if foreign or not ScaleEnabled() or WildMaps:IsWorldMapFullscreen() or (IsMaximized() and MAP_SIZE.ClassicUI()) then
 		grip:Hide()
 		ShiftScrollBars(false)
 		MAP_SIZE.LayoutToggle(false)
@@ -577,23 +605,84 @@ local function UpdateGrip()
 	MAP_SIZE.LayoutToggle(true)
 end
 
+function MAP_SIZE.CaptureMaximizedDefault(w, h)
+	if type(w) ~= "number" or type(h) ~= "number" or WildMaps:IsSecret(w) or WildMaps:IsSecret(h) or w <= 0 or h <= 0 then return end
+	MAP_SIZE.maximizedDefaultW, MAP_SIZE.maximizedDefaultH = w, h
+end
+
+function MAP_SIZE.CaptureFullscreenRestore()
+	if fullscreenApplied then return end
+	local points = {}
+	for i = 1, frame:GetNumPoints() do
+		tinsert(points, {frame:GetPoint(i)})
+	end
+
+	local fw, fh = frame:GetWidth(), frame:GetHeight()
+	if not MAP_SIZE.maximizedCustom and (MAP_SIZE.maximizedDefaultW == nil or MAP_SIZE.maximizedDefaultH == nil) then
+		MAP_SIZE.CaptureMaximizedDefault(fw, fh)
+	end
+
+	fullscreenRestore = {
+		["width"] = MAP_SIZE.maximizedDefaultW or fw,
+		["height"] = MAP_SIZE.maximizedDefaultH or fh,
+		["scale"] = frame:GetScale(),
+		["points"] = points
+	}
+	fullscreenApplied = true
+end
+
+function MAP_SIZE.RestoreFromFullscreen()
+	if not fullscreenApplied then return end
+	if not IsMaximized() then
+		fullscreenApplied = false
+		fullscreenRestore = nil
+		return
+	end
+	if IsLocked() then return end
+	local restore = fullscreenRestore
+	fullscreenApplied = false
+	fullscreenRestore = nil
+	if restore == nil then return end
+	applying = true
+	SetScale(restore.scale or 1)
+	local w = MAP_SIZE.maximizedDefaultW or restore.width
+	local h = MAP_SIZE.maximizedDefaultH or restore.height
+	if type(w) == "number" and type(h) == "number" and not WildMaps:IsSecret(w) and not WildMaps:IsSecret(h) and w > 0 and h > 0 then
+		frame:SetSize(w, h)
+	end
+	MAP_SIZE.maximizedCustom = false
+	if restore.points ~= nil and #restore.points > 0 then
+		frame:ClearAllPoints()
+		for _, point in ipairs(restore.points) do
+			frame:SetPoint(unpack(point))
+		end
+	end
+	MAP_SIZE.SyncCanvas()
+	applying = false
+end
+
 local function Apply()
-	if applying or sizing ~= nil or dragging then return end
+	if applying or sizing ~= nil or dragging or not frame:IsShown() then return end
 	if WildMaps:IsWorldMapFullscreen() then
 		if IsLocked() then return end
+		MAP_SIZE.CaptureFullscreenRestore()
 		applying = true
-		if WildMaps.smoothZoomTaintFree then SetScale(1) end
+		local scaleChanged = math.abs(frame:GetScale() - 1) > SCALE_EPSILON
+		SetScale(1)
 		UpdateTopClamp()
 		local k = ToUi()
-		local width, height = UIParent:GetWidth() / k, UIParent:GetHeight() / k
-		local sizeChanged = math.abs(frame:GetWidth() - width) > SCALE_EPSILON or math.abs(frame:GetHeight() - height) > SCALE_EPSILON
-		if sizeChanged then frame:SetSize(width, height) end
-		SetPos(0, UIParent:GetHeight())
-		if sizeChanged then MAP_SIZE.SyncCanvas() end
+		if k ~= nil and k > 0 then
+			local width, height = UIParent:GetWidth() / k, UIParent:GetHeight() / k
+			local sizeChanged = math.abs(frame:GetWidth() - width) > SCALE_EPSILON or math.abs(frame:GetHeight() - height) > SCALE_EPSILON
+			if sizeChanged then frame:SetSize(width, height) end
+			SetPos(0, UIParent:GetHeight())
+			if sizeChanged or scaleChanged then MAP_SIZE.SyncCanvas() end
+		end
 		applying = false
 		UpdateGrip()
 		return
 	end
+	if fullscreenApplied then MAP_SIZE.RestoreFromFullscreen() end
 	if WildMaps:IsWorldMapByDaylight() then
 		UpdateGrip()
 
@@ -602,7 +691,9 @@ local function Apply()
 	if not ready then return end
 	if IsLocked() or CheckForeign() then return end
 	applying = true
-	if IsMaximized() then
+	local maxMode = IsMaximized()
+	local preservePos = foreignMove or WildMaps:IsWorldMapByOneForAll()
+	if maxMode and MAP_SIZE.ClassicUI() then
 		SetScale(1)
 		local topGap = UpdateTopClamp()
 		local pos = MAUTTAB["WORLDMAPMAXIMIZEDPOS"]
@@ -610,15 +701,17 @@ local function Apply()
 			SetPos(ClampPos(pos.x, pos.y, topGap))
 		end
 	else
+		local scaleKey = maxMode and "WORLDMAPMAXIMIZEDSCALEVALUE" or "WORLDMAPSCALEVALUE"
+		local posKey = maxMode and "WORLDMAPMAXIMIZEDPOS" or "WORLDMAPPOS"
 		local scale = 1
-		if ScaleEnabled() then scale = ClampScale(MAUTTAB["WORLDMAPSCALEVALUE"]) end
+		if ScaleEnabled() then scale = ClampScale(MAUTTAB[scaleKey]) end
 		local foreignLeft, foreignTop
-		if foreignMove then foreignLeft, foreignTop = GetPos() end
+		if preservePos then foreignLeft, foreignTop = GetPos() end
 		SetScale(scale)
 		MAP_SIZE.Apply()
 		local topGap = UpdateTopClamp()
-		local pos = MAUTTAB["WORLDMAPPOS"]
-		if foreignMove then
+		local pos = MAUTTAB[posKey]
+		if preservePos then
 			if foreignLeft ~= nil then SetPos(foreignLeft, foreignTop) end
 		elseif MoveEnabled() and type(pos) == "table" and pos.x ~= nil and pos.y ~= nil then
 			SetPos(ClampPos(pos.x, pos.y, topGap))
@@ -641,6 +734,9 @@ end
 local function OnBlizzardPoint(_, ...)
 	if applying or sizing ~= nil or dragging then return end
 	blizzardPoint = {NormalizePoint(...)}
+	if fullscreenApplied and fullscreenRestore ~= nil and IsMaximized() then
+		fullscreenRestore.points = {blizzardPoint}
+	end
 	Apply()
 end
 
@@ -710,7 +806,11 @@ function MAP_SIZE.OnSizing()
 	local k = ToUi()
 	local w, h = MAP_SIZE.Clamp(sizing.width + (x - sizing.x) / k, sizing.height + (sizing.y - y) / k, sizing.left, sizing.top)
 	applying = true
-	MAP_SIZE.custom = true
+	if IsMaximized() then
+		MAP_SIZE.maximizedCustom = true
+	else
+		MAP_SIZE.custom = true
+	end
 	MAP_SIZE.Set(w, h)
 	SetPos(sizing.left, sizing.top)
 	applying = false
@@ -739,14 +839,15 @@ local function StopSizing()
 	sizing = nil
 	grip:SetScript("OnUpdate", nil)
 	grip:SetButtonState("NORMAL")
+	local maxMode = IsMaximized()
 	if mode == "size" then
-		WildMaps:SV(MAUTTAB, "WORLDMAPSIZE", {["w"] = frame:GetWidth() - MAP_SIZE.QuestExtra(), ["h"] = frame:GetHeight()})
+		WildMaps:SV(MAUTTAB, maxMode and "WORLDMAPMAXIMIZEDSIZE" or "WORLDMAPSIZE", {["w"] = frame:GetWidth() - MAP_SIZE.QuestExtra(), ["h"] = frame:GetHeight()})
 	else
-		WildMaps:SV(MAUTTAB, "WORLDMAPSCALEVALUE", lastScale)
+		WildMaps:SV(MAUTTAB, maxMode and "WORLDMAPMAXIMIZEDSCALEVALUE" or "WORLDMAPSCALEVALUE", lastScale)
 	end
 	if MoveEnabled() then
 		local left, top = GetPos()
-		if left ~= nil then WildMaps:SV(MAUTTAB, "WORLDMAPPOS", {["x"] = left, ["y"] = top}) end
+		if left ~= nil then WildMaps:SV(MAUTTAB, maxMode and "WORLDMAPMAXIMIZEDPOS" or "WORLDMAPPOS", {["x"] = left, ["y"] = top}) end
 	end
 
 	Apply()
@@ -814,10 +915,11 @@ local function CreateGrip()
 	grip:SetScript("OnMouseUp", function(_, button)
 		if button == "RightButton" then
 			if not IsLocked() and not CheckForeign() then
+				local maxMode = IsMaximized()
 				if IsShiftKeyDown() or not MAP_SIZE.CanResize() then
-					WildMaps:SV(MAUTTAB, "WORLDMAPSCALEVALUE", 1)
+					WildMaps:SV(MAUTTAB, maxMode and "WORLDMAPMAXIMIZEDSCALEVALUE" or "WORLDMAPSCALEVALUE", 1)
 				else
-					WildMaps:SV(MAUTTAB, "WORLDMAPSIZE", nil)
+					WildMaps:SV(MAUTTAB, maxMode and "WORLDMAPMAXIMIZEDSIZE" or "WORLDMAPSIZE", nil)
 				end
 
 				Apply()
@@ -1015,441 +1117,24 @@ end
 
 function WildMaps:RefreshWorldMapFrame()
 	WildMaps:SyncWorldMapMover()
-	if WildMaps.RefreshFullscreenButton ~= nil then WildMaps:RefreshFullscreenButton() end
 	Apply()
+	MAP_SIZE.LayoutBorder()
+	if WildMaps.IsSimpleMapFrameActive ~= nil and WildMaps:IsSimpleMapFrameActive() and WildMaps.RefreshSimpleMapFrame ~= nil then WildMaps:RefreshSimpleMapFrame() end
 	if fader ~= nil then fader:Reset() end
 end
 
+function WildMaps:HasWorldMapFullscreen()
+	local arrow = frame ~= nil and (frame.BorderFrame and frame.BorderFrame.MaximizeMinimizeFrame or frame.MaximizeMinimizeFrame)
+
+	return arrow ~= nil and arrow.Maximize ~= nil and arrow.Minimize ~= nil and frame.IsMaximized ~= nil and frame.SynchronizeDisplayState ~= nil
+end
+
 function WildMaps:IsWorldMapFullscreen()
-	if WildMaps.smoothZoomTaintFree then return fullscreenState ~= nil end
-
-	return fullscreenWasMaximized ~= nil and IsMaximized()
-end
-
-local function ApplyFullscreenSpacer(state)
-	local spacer = frame.TitleCanvasSpacerFrame
-	if spacer == nil or (InCombatLockdown() and spacer:IsProtected()) then return end
-	local savedPoints = {}
-	local changed = false
-	for i = 1, spacer:GetNumPoints() do
-		local point, relativeTo, relativePoint, x, y = spacer:GetPoint(i)
-		tinsert(savedPoints, {point, relativeTo, relativePoint, x, y})
-		if point == "BOTTOMRIGHT" and relativeTo == frame and relativePoint == "TOPRIGHT" and x ~= -3 then
-			spacer:SetPoint(point, relativeTo, relativePoint, -3, y)
-			changed = true
-		end
-	end
-
-	if changed then state.spacerPoints = savedPoints end
-end
-
-local function RestoreFullscreenSpacer(state)
-	local spacer = frame.TitleCanvasSpacerFrame
-	if spacer == nil or state == nil or state.spacerPoints == nil or (InCombatLockdown() and spacer:IsProtected()) then return end
-	spacer:ClearAllPoints()
-	for _, point in ipairs(state.spacerPoints) do
-		spacer:SetPoint(unpack(point))
-	end
-
-	state.spacerPoints = nil
-end
-
-local function EnterTaintFreeFullscreen()
-	if fullscreenState ~= nil or IsLocked() then return end
-	local points = {}
-	for i = 1, frame:GetNumPoints() do
-		tinsert(points, {frame:GetPoint(i)})
-	end
-
-	local state = {
-		["wasMaximized"] = IsMaximized(),
-		["width"] = frame:GetWidth(),
-		["height"] = frame:GetHeight(),
-		["scale"] = frame:GetScale(),
-		["points"] = points,
-		["questLogShown"] = frame.QuestLog ~= nil and frame.QuestLog:IsShown() == true,
-	}
-	if state.questLogShown and not (InCombatLockdown() and frame.QuestLog:IsProtected()) then
-		frame.QuestLog:Hide()
-		ApplyFullscreenSpacer(state)
-	end
-
-	fullscreenState = state
-end
-
-local function ExitTaintFreeFullscreen()
-	if fullscreenState == nil or IsLocked() then return end
-	local state = fullscreenState
-	fullscreenState = nil
-	RestoreFullscreenSpacer(state)
-	if state.questLogShown and frame.QuestLog ~= nil and not (InCombatLockdown() and frame.QuestLog:IsProtected()) then
-		frame.QuestLog:Show()
-	end
-
-	applying = true
-	SetScale(state.scale or 1)
-	if state.width ~= nil and state.height ~= nil and state.width > 0 and state.height > 0 then
-		frame:SetSize(state.width, state.height)
-	end
-
-	if state.points ~= nil and #state.points > 0 then
-		frame:ClearAllPoints()
-		for _, point in ipairs(state.points) do
-			frame:SetPoint(unpack(point))
-		end
-	end
-
-	MAP_SIZE.SyncCanvas()
-	applying = false
-end
-
-function WildMaps:IsWorldMapFullscreenButtonShown()
-	return WildMaps.FullscreenButton ~= nil and IsEnabled("WORLDMAPFULLSCREEN")
+	return IsMaximized() and WildMaps:HasWorldMapFullscreen() and (WildMaps.IsModuleEnabled == nil or WildMaps:IsModuleEnabled("MAPWINDOW")) and type(MAUTTAB) == "table" and MAUTTAB["WORLDMAPMAXIMIZEFULLSCREEN"] == true
 end
 
 function WildMaps:IsClassicWorldMapSkinned()
 	return frame ~= nil and frame.BorderFrame ~= nil and frame.BorderFrame.fcui ~= nil and WildMaps:IsAddOnActive("ClassicUIForever")
-end
-
-local function CreateFullscreenButton()
-	local arrow = frame.BorderFrame and frame.BorderFrame.MaximizeMinimizeFrame or frame.MaximizeMinimizeFrame
-	if not arrow or not arrow.Maximize or not arrow.Minimize or not frame.SynchronizeDisplayState then return end
-
-	local button = CreateFrame("Button", nil, arrow, "UIPanelCloseButton")
-	WildMaps.FullscreenButton = button
-	function WildMaps:LayoutWorldMapFullscreenButton()
-		if self.IsSimpleMapFrameActive ~= nil and self:IsSimpleMapFrameActive() then return end
-		if self:IsWorldMapByDaylight() then
-			local visible = self:GetWorldMapBoxSource() or arrow
-			button:SetSize(visible:GetSize())
-			button:ClearAllPoints()
-			button:SetPoint("RIGHT", visible, "LEFT", -self:GetWorldMapBoxGap(), 0)
-			local nav = frame.NavBar
-			if nav ~= nil and button:GetFrameLevel() <= nav:GetFrameLevel() + 5 then button:SetFrameLevel(nav:GetFrameLevel() + 6) end
-
-			return
-		end
-		local gap = self:IsClassicWorldMapSkinned() and 8 or -2
-		local anchor = arrow
-		button:SetSize(arrow:GetSize())
-		if frame.MiniBorderFrame ~= nil then
-			local visible = arrow.MaximizeButton
-			if visible == nil or not visible:IsShown() then visible = arrow.MinimizeButton or visible end
-			local close = WorldMapFrameCloseButton
-			if visible ~= nil and close ~= nil then
-				local w, h = close:GetSize()
-				local pad = w * (1 - MAP_SIZE.buttonInner) / 2
-				local spacing = 4
-				if close:GetLeft() ~= nil and visible:GetRight() ~= nil then spacing = max(0, close:GetLeft() - visible:GetRight() + pad * 2) end
-				anchor = visible
-				button:SetSize(w * MAP_SIZE.buttonInner, h * MAP_SIZE.buttonInner)
-				gap = pad - spacing
-			end
-		end
-		button:ClearAllPoints()
-		button:SetPoint("RIGHT", anchor, "LEFT", gap, 0)
-	end
-
-	WildMaps:LayoutWorldMapFullscreenButton()
-	local atlas = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("RedButton-MiniCondense")
-	local pressedAtlas = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("RedButton-MiniCondense-Pressed")
-	local hasNativeDash = atlas and (atlas.file or atlas.filename)
-	local face, art, pressed
-	local classicSkin = false
-	local daylightSkin = false
-	local daylightDim = {0.78, 0.78, 0.76}
-	local gold = {1, 0.82, 0.2}
-	local white = {1, 1, 1}
-	local wash = button:CreateTexture(nil, "HIGHLIGHT")
-	wash:SetColorTexture(1, 1, 1, 0.08)
-	wash:SetPoint("TOPLEFT", button, "TOPLEFT", 2, -2)
-	wash:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -2, 2)
-	wash:Hide()
-	local classicFace = button:CreateTexture(nil, "ARTWORK")
-	classicFace:SetAllPoints(button)
-	classicFace:Hide()
-	local classicCenter = button:CreateTexture(nil, "ARTWORK", nil, 1)
-	classicCenter:SetPoint("CENTER", button, "CENTER", 0, 0)
-	classicCenter:SetColorTexture(0.075, 0.075, 0.075, 1)
-	classicCenter:Hide()
-	local function LayoutFace(self, width, height)
-		classicCenter:SetSize(width * 0.52, height * 0.52)
-		if art then
-			art.top:SetHeight(height * 0.49)
-			art.middle:SetHeight(height * 0.29)
-			art.bottom:SetHeight(height * 0.22)
-		else
-			face:SetSize(width * 0.56, height * 0.46)
-			face:SetPoint("CENTER", self, "CENTER", 0, -height * 0.05)
-		end
-	end
-
-	local function PaintArt()
-		local info = pressed and pressedAtlas and (pressedAtlas.file or pressedAtlas.filename) and pressedAtlas or atlas
-		local file = info.file or info.filename
-		local left, right, top, bottom = info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord
-		local function V(share) return top + (bottom - top) * share end
-		for _, piece in ipairs({art.full, art.top, art.middle, art.bottom}) do
-			piece:SetTexture(file)
-		end
-
-		art.full:SetTexCoord(left, right, top, bottom)
-		art.top:SetTexCoord(left, right, top, V(0.49))
-		art.middle:SetTexCoord(left, right, V(0.27), V(0.49))
-		art.bottom:SetTexCoord(left, right, V(0.78), bottom)
-	end
-
-	if hasNativeDash then
-		for _, texture in ipairs({button:GetNormalTexture(), button:GetPushedTexture()}) do
-			texture:SetTexture(nil)
-		end
-
-		art = {}
-		for _, key in ipairs({"full", "top", "middle", "bottom"}) do
-			art[key] = button:CreateTexture(nil, "ARTWORK")
-		end
-
-		art.full:SetAllPoints(button)
-		art.top:SetPoint("TOPLEFT", button, "TOPLEFT", 0, 0)
-		art.top:SetPoint("TOPRIGHT", button, "TOPRIGHT", 0, 0)
-		art.middle:SetPoint("TOPLEFT", art.top, "BOTTOMLEFT", 0, 0)
-		art.middle:SetPoint("TOPRIGHT", art.top, "BOTTOMRIGHT", 0, 0)
-		art.bottom:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", 0, 0)
-		art.bottom:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 0, 0)
-		PaintArt()
-
-	else
-		face = button:CreateTexture(nil, "ARTWORK")
-		face:SetColorTexture(0.4, 0.06, 0.02)
-	end
-
-	button:SetScript("OnSizeChanged", LayoutFace)
-	LayoutFace(button, button:GetSize())
-
-	local corners = {}
-	for _, corner in ipairs({"TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT"}) do
-		local horizontal = button:CreateTexture(nil, "OVERLAY", nil, 7)
-		horizontal:SetColorTexture(1, 0.82, 0.2)
-		local vertical = button:CreateTexture(nil, "OVERLAY", nil, 7)
-		vertical:SetColorTexture(1, 0.82, 0.2)
-		corners[corner] = {horizontal, vertical}
-	end
-
-	local dash = button:CreateTexture(nil, "OVERLAY", nil, 7)
-	dash:SetColorTexture(1, 0.82, 0.2)
-	dash:SetSize(8, 1)
-	dash:SetPoint("BOTTOM", 0, 5)
-	dash:Hide()
-	local cornerMode
-	local function LayoutCorners(mode)
-		cornerMode = mode
-		local width = min(button:GetWidth() or 0, button:GetHeight() or 0)
-		if width <= 0 then width = 18 end
-		local offset = mode == "classic" and 5 or max(mode == "daylight" and 5 or 4, floor(width * 0.22 + 0.5))
-		local thickness = mode == "classic" and 1 or max(1, floor(width / 22))
-		local length = offset + thickness
-		if mode == "daylight" then
-			dash:ClearAllPoints()
-			dash:SetSize(offset * 2, thickness)
-			dash:SetPoint("CENTER", button, "CENTER", 0, -floor(width * 0.12 + 0.5))
-		end
-
-		for corner, pieces in pairs(corners) do
-			local x = corner:find("LEFT") and -offset or offset
-			local y = corner:find("TOP") and offset or -offset
-			pieces[1]:SetSize(length, thickness)
-			pieces[2]:SetSize(thickness, length)
-			for _, piece in ipairs(pieces) do
-				piece:ClearAllPoints()
-				piece:SetPoint(corner, button, "CENTER", x, y)
-			end
-		end
-	end
-
-	LayoutCorners(nil)
-	button:HookScript("OnSizeChanged", function() LayoutCorners(cornerMode) end)
-	local function PaintMarks(color)
-		for _, pieces in pairs(corners) do
-			pieces[1]:SetColorTexture(color[1], color[2], color[3])
-			pieces[2]:SetColorTexture(color[1], color[2], color[3])
-		end
-
-		dash:SetColorTexture(color[1], color[2], color[3])
-	end
-
-	local function ApplyDaylight(on)
-		PaintMarks(on and daylightDim or gold)
-		for _, getter in ipairs({"GetNormalTexture", "GetPushedTexture", "GetHighlightTexture"}) do
-			local texture = button[getter](button)
-			if texture ~= nil then texture:SetAlpha(on and 0 or 1) end
-		end
-
-		wash:SetShown(on)
-		if not on then
-			dash:ClearAllPoints()
-			dash:SetSize(8, 1)
-			dash:SetPoint("BOTTOM", 0, 5)
-		end
-	end
-
-	local function RefreshClassicFace()
-		local source = arrow.MaximizeButton
-		local texture = source and (pressed and source:GetPushedTexture() or source:GetNormalTexture())
-		local file = texture and texture:GetTexture()
-		local shown = classicSkin and file ~= nil
-		if shown then
-			classicFace:SetTexture(file)
-			classicFace:SetTexCoord(texture:GetTexCoord())
-			classicFace:SetVertexColor(texture:GetVertexColor())
-		end
-
-		classicFace:SetShown(shown)
-		classicCenter:SetShown(shown)
-
-		return shown
-	end
-	local function ShowTooltip()
-		local key = WildMaps:IsWorldMapFullscreen() and "LID_FULLSCREENEXIT" or "LID_FULLSCREENENTER"
-		GameTooltip:SetText(WildMaps:Trans(key))
-		GameTooltip:Show()
-	end
-
-	local function ExitFullscreen()
-		if WildMaps.smoothZoomTaintFree then
-			ExitTaintFreeFullscreen()
-
-			return
-		end
-
-		if fullscreenWasMaximized == nil or IsLocked() then return end
-		local wasMaximized = fullscreenWasMaximized
-		fullscreenWasMaximized = nil
-		if wasMaximized then
-			if frame.UpdateMaximizedSize ~= nil then
-				frame:UpdateMaximizedSize()
-			else
-				frame:SynchronizeDisplayState()
-			end
-		else
-			arrow:Minimize()
-		end
-	end
-
-	local function RefreshArtwork()
-		local enabled = IsEnabled("WORLDMAPFULLSCREEN")
-		if not (InCombatLockdown() and button:IsProtected()) then button:SetShown(enabled) end
-		local fullscreen = WildMaps:IsWorldMapFullscreen()
-		local classic = WildMaps:IsClassicWorldMapSkinned()
-		local daylight = WildMaps:IsWorldMapByDaylight()
-		if enabled and (classic or classicSkin or daylight or daylightSkin or frame.MiniBorderFrame ~= nil) then WildMaps:LayoutWorldMapFullscreenButton() end
-		local skinChanged = classicSkin ~= classic or daylightSkin ~= daylight
-		if skinChanged then
-			if daylightSkin ~= daylight then ApplyDaylight(daylight) end
-			classicSkin = classic
-			daylightSkin = daylight
-			LayoutCorners(daylight and "daylight" or classic and "classic" or nil)
-		end
-		if (skinChanged or (not enabled and (daylight or frame.MiniBorderFrame ~= nil))) and WildMaps.LayoutMapMenuButton ~= nil then WildMaps:LayoutMapMenuButton() end
-		if not enabled then
-			if GameTooltip:IsOwned(button) then GameTooltip:Hide() end
-
-			return
-		end
-
-		WildMaps:SetNativeBox(button, daylight, pressed)
-		local classicFaceShown = not daylight and RefreshClassicFace()
-		local plain = classicFaceShown or daylight
-		if face then face:SetShown(not plain) end
-		if art then
-			art.full:SetShown(not plain and fullscreen)
-			art.top:SetShown(not plain and not fullscreen)
-			art.middle:SetShown(not plain and not fullscreen)
-			art.bottom:SetShown(not plain and not fullscreen)
-		end
-		for _, pieces in pairs(corners) do
-			pieces[1]:SetShown(not fullscreen)
-			pieces[2]:SetShown(not fullscreen)
-		end
-		dash:SetShown(fullscreen and (plain or not hasNativeDash))
-		if GameTooltip:IsOwned(button) then ShowTooltip() end
-	end
-
-	function WildMaps:RefreshFullscreenButton()
-		local enabled = IsEnabled("WORLDMAPFULLSCREEN")
-		if not enabled and (fullscreenWasMaximized ~= nil or fullscreenState ~= nil) then
-			ExitFullscreen()
-			Apply()
-			MAP_SIZE.LayoutBorder()
-		end
-		if not (InCombatLockdown() and button:IsProtected()) then button:SetShown(enabled) end
-		if enabled then
-			WildMaps:LayoutWorldMapFullscreenButton()
-			RefreshArtwork()
-		elseif GameTooltip:IsOwned(button) then
-			GameTooltip:Hide()
-		end
-		if WildMaps.LayoutMapMenuButton ~= nil then WildMaps:LayoutMapMenuButton() end
-		if WildMaps.IsSimpleMapFrameActive ~= nil and WildMaps:IsSimpleMapFrameActive() and WildMaps.RefreshSimpleMapFrame ~= nil then WildMaps:RefreshSimpleMapFrame() end
-	end
-
-	button:SetScript("OnEnter", function(self)
-		if daylightSkin then PaintMarks(white) end
-		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-		ShowTooltip()
-	end)
-	local artworkQueued
-	local function QueueArtwork()
-		if artworkQueued or not frame:IsShown() then return end
-		artworkQueued = true
-		C_Timer.After(0, function()
-			artworkQueued = nil
-			if frame:IsShown() then RefreshArtwork() end
-		end)
-	end
-
-	local function RefreshPressed(down)
-		pressed = down
-		if art then PaintArt() end
-		if daylightSkin then
-			WildMaps:SetNativeBox(button, true, pressed)
-		else
-			RefreshClassicFace()
-		end
-	end
-
-	button:HookScript("OnMouseDown", function() RefreshPressed(true) end)
-	button:HookScript("OnMouseUp", function() RefreshPressed(false) end)
-	button:HookScript("OnShow", QueueArtwork)
-	hooksecurefunc(arrow, "SetPoint", QueueArtwork)
-	hooksecurefunc(arrow, "SetSize", QueueArtwork)
-	hooksecurefunc(frame, "SynchronizeDisplayState", WildMaps.Profile("mapframe RefreshArtwork", RefreshArtwork))
-	button:SetScript("OnLeave", function()
-		if daylightSkin then PaintMarks(daylightDim) end
-		GameTooltip:Hide()
-	end)
-	button:SetScript("OnClick", function()
-		if IsLocked() then return end
-		if WildMaps.smoothZoomTaintFree then
-			if fullscreenState ~= nil then
-				ExitTaintFreeFullscreen()
-			else
-				EnterTaintFreeFullscreen()
-			end
-		elseif fullscreenWasMaximized ~= nil then
-			ExitFullscreen()
-		else
-			fullscreenWasMaximized = IsMaximized()
-			if not fullscreenWasMaximized then arrow:Maximize() end
-		end
-		Apply()
-		MAP_SIZE.LayoutBorder()
-		RefreshArtwork()
-	end)
-	if frame.UpdateMaximizedSize ~= nil then
-		hooksecurefunc(frame, "UpdateMaximizedSize", function()
-			if fullscreenWasMaximized ~= nil or fullscreenState ~= nil then Apply() end
-		end)
-	end
 end
 
 if frame ~= nil then
@@ -1460,15 +1145,27 @@ if frame ~= nil then
 	CreateGrip()
 	MAP_SIZE.InstallSizeFallback()
 	hooksecurefunc(frame, "SetPoint", OnBlizzardPoint)
-	CreateFullscreenButton()
+	if frame.UpdateMaximizedSize ~= nil then
+		hooksecurefunc(frame, "UpdateMaximizedSize", function()
+			if not applying and sizing == nil and not fullscreenApplied and not MAP_SIZE.maximizedCustom and IsMaximized() then
+				MAP_SIZE.CaptureMaximizedDefault(frame:GetWidth(), frame:GetHeight())
+			end
+			if IsMaximized() then
+				Apply()
+				MAP_SIZE.LayoutBorder()
+			end
+		end)
+	end
 	if frame.SynchronizeDisplayState ~= nil then
 		hooksecurefunc(frame, "SynchronizeDisplayState", function()
-			if fullscreenState ~= nil then
-				RestoreFullscreenSpacer(fullscreenState)
-				fullscreenState = nil
+			if not IsMaximized() then
+				fullscreenApplied = false
+				fullscreenRestore = nil
 			end
-			if fullscreenWasMaximized ~= nil and not IsMaximized() then
-				fullscreenWasMaximized = nil
+			if IsMaximized() then
+				MAP_SIZE.maximizedCustom = false
+			else
+				MAP_SIZE.custom = false
 			end
 			Apply()
 			MAP_SIZE.LayoutBorder()
@@ -1489,7 +1186,12 @@ if frame ~= nil then
 		C_Timer.After(0.1, MAP_SIZE.ResolveLayout)
 	end)
 	if frame.ScrollContainer ~= nil then frame.ScrollContainer:HookScript("OnSizeChanged", MAP_SIZE.CheckCanvas) end
-	frame:HookScript("OnSizeChanged", function() Apply() end)
+	frame:HookScript("OnSizeChanged", function(_, w, h)
+		if not applying and sizing == nil and IsMaximized() then
+			MAP_SIZE.CaptureMaximizedDefault(w, h)
+		end
+		Apply()
+	end)
 	if frame.OnFrameSizeChanged ~= nil then hooksecurefunc(frame, "OnFrameSizeChanged", function() WildMaps:LayoutQuestDetails() end) end
 	if frame.SidePanelToggle ~= nil then
 		for _, button in ipairs({frame.SidePanelToggle.OpenButton, frame.SidePanelToggle.CloseButton}) do
@@ -1525,9 +1227,15 @@ if frame ~= nil then
 	frame:HookScript("OnHide", OnDragStop)
 	local loader = CreateFrame("FRAME")
 	WildMaps:RegisterEvent(loader, "PLAYER_LOGIN")
+	WildMaps:RegisterEvent(loader, "DISPLAY_SIZE_CHANGED")
+	WildMaps:RegisterEvent(loader, "UI_SCALE_CHANGED")
 	loader:SetScript(
 		"OnEvent",
-		function()
+		function(_, event)
+			if event ~= "PLAYER_LOGIN" then
+				if ready and frame:IsShown() and WildMaps:IsWorldMapFullscreen() then Apply() end
+				return
+			end
 			MAUTTAB = MAUTTAB or {}
 			HookDrag(frame)
 			for _, key in ipairs(dragRegions) do
@@ -1537,7 +1245,6 @@ if frame ~= nil then
 			if frame.BorderFrame ~= nil then HookDrag(frame.BorderFrame.TitleContainer) end
 			HookDrag(WorldMapTitleButton)
 			WildMaps:SyncWorldMapMover()
-			if WildMaps.RefreshFullscreenButton ~= nil then WildMaps:RefreshFullscreenButton() end
 			ready = true
 			if frame:IsShown() then Apply() end
 		end
@@ -2929,14 +2636,16 @@ function SmoothZoom.ScanExternalChildren(canvas)
 	if SmoothZoom.externalCanvas == canvas and SmoothZoom.externalChildCount == numChildren then return end
 	SmoothZoom.externalCanvas = canvas
 	SmoothZoom.externalChildCount = numChildren
-	local pins, customPins, containers = SmoothZoom.externalPins, SmoothZoom.externalCustomPins, SmoothZoom.externalContainers
+	local pins, customPins, containers, overlays, questieViews = SmoothZoom.externalPins, SmoothZoom.externalCustomPins, SmoothZoom.externalContainers, SmoothZoom.externalOverlays, SmoothZoom.questiePatrolViews
 	if pins == nil then
-		pins, customPins, containers = {}, {}, {}
-		SmoothZoom.externalPins, SmoothZoom.externalCustomPins, SmoothZoom.externalContainers = pins, customPins, containers
+		pins, customPins, containers, overlays, questieViews = {}, {}, {}, {}, {}
+		SmoothZoom.externalPins, SmoothZoom.externalCustomPins, SmoothZoom.externalContainers, SmoothZoom.externalOverlays, SmoothZoom.questiePatrolViews = pins, customPins, containers, overlays, questieViews
 	else
 		wipe(pins)
 		wipe(customPins)
 		wipe(containers)
+		wipe(overlays)
+		wipe(questieViews)
 	end
 
 	local children = {canvas:GetChildren()}
@@ -2944,7 +2653,9 @@ function SmoothZoom.ScanExternalChildren(canvas)
 		local child = children[i]
 		if child ~= nil and child.owningMap ~= frame and not SmoothZoom.IsOwnCanvasFrame(child) and not (child.IsForbidden ~= nil and child:IsForbidden()) then
 			if child.owningMap ~= nil then SmoothZoom.HookShadowMap(child.owningMap) end
-			if type(child.startScale) == "number" and type(child.endScale) == "number" and child.insetIndex == nil then
+			if type(child.waypointRuns) == "table" and type(child.waypointThickness) == "number" then
+				questieViews[#questieViews + 1] = child
+			elseif type(child.startScale) == "number" and type(child.endScale) == "number" and child.insetIndex == nil then
 				pins[#pins + 1] = child
 			elseif child.startScale == nil and child.insetIndex == nil and child.SetPinSize == nil and child.DrawBlob == nil and child.SetBorderScalar == nil then
 				local objType = child.GetObjectType ~= nil and child:GetObjectType() or nil
@@ -2953,6 +2664,14 @@ function SmoothZoom.ScanExternalChildren(canvas)
 				end
 				if objType == "Frame" and child.GetNumChildren ~= nil then
 					containers[#containers + 1] = child
+				end
+				if objType == nil or objType == "Frame" or objType == "Button" then
+					local numPts = child.GetNumPoints ~= nil and child:GetNumPoints() or 0
+					local w, h = 0, 0
+					if child.GetSize ~= nil then w, h = child:GetSize() end
+					if numPts >= 2 or (type(w) == "number" and type(h) == "number" and not WildMaps:IsSecret(w) and not WildMaps:IsSecret(h) and (w >= 128 or h >= 128)) then
+						overlays[#overlays + 1] = child
+					end
 				end
 			end
 		end
@@ -3045,6 +2764,7 @@ function SmoothZoom.RescaleBlizzardPins(container, scale)
 	end
 
 	SmoothZoom.RescaleExternalPins(canvas, canvasW, canvasH, scale, zoomPercent, globalPinScale, inCombat, container)
+	SmoothZoom.SyncQuestiePatrols(container, true)
 end
 
 function SmoothZoom.RescalePinPool(container, pool, scale)
@@ -3935,9 +3655,130 @@ function SmoothZoom.SyncSidePanelToggle(catcher, targetLevel, want)
 	end
 end
 
-function SmoothZoom.SyncCatcher(container)
+function SmoothZoom.IsPvPReportContext()
+	if GetCVarBool ~= nil and not GetCVarBool("enablePVPNotifyAFK") then return false end
+	if IsInInstance ~= nil then
+		local _, instanceType = IsInInstance()
+		if instanceType == "pvp" then return true end
+	end
+	if IsInActiveWorldPVP ~= nil and IsInActiveWorldPVP() then return true end
+
+	return false
+end
+
+function SmoothZoom.SyncCatcherRightPassThrough(catcher)
+	if catcher == nil or catcher.SetPassThroughButtons == nil or InCombatLockdown() then return end
+	local passRight = SmoothZoom.IsPvPReportContext()
+	if SmoothZoom.catcherPassRight == passRight or (SmoothZoom.catcherPassRight == nil and not passRight) then return end
+	if passRight then
+		catcher:SetPassThroughButtons("RightButton")
+		SmoothZoom.rightDown = nil
+	else
+		catcher:SetPassThroughButtons()
+	end
+	SmoothZoom.catcherPassRight = passRight
+end
+
+function SmoothZoom.IsBlizzardMapFrame(obj, container)
+	if obj == nil or obj == frame or obj == container or obj == (container and container.Child) then return true end
+	if obj == grip or obj == MAP_SIZE.border or SmoothZoom.IsOwnCanvasFrame(obj) then return true end
+	if obj == QuestMapFrame or obj == frame.QuestLog or obj == frame.BorderFrame or obj == frame.BlackoutFrame or obj == frame.TitleCanvasSpacerFrame or obj == frame.NavBar or obj == frame.SidePanelToggle or obj == frame.MiniBorderFrame or obj == frame.OverlayFrames or obj == frame.NineSlice or obj == frame.TitleContainer or obj == frame.CloseButton or obj == frame.MaximizeMinimizeFrame or obj == frame.PortraitContainer or obj == frame.Bg then return true end
+	if obj.owningMap == frame or obj.SetPinSize ~= nil or obj.DrawBlob ~= nil or obj.SetBorderScalar ~= nil or obj.insetIndex ~= nil then return true end
+
+	return false
+end
+
+function SmoothZoom.CollectForeignOverlayCandidates(parent, container, cacheKey)
+	if parent == nil or parent.GetChildren == nil then return nil end
+	local hasCount = parent.GetNumChildren ~= nil
+	local num = hasCount and (parent:GetNumChildren() or 0) or nil
+	local cache = SmoothZoom[cacheKey]
+	if hasCount and cache ~= nil and cache.parent == parent and cache.count == num then return cache.list end
+	if cache == nil then
+		cache = {
+			list = {}
+		}
+		SmoothZoom[cacheKey] = cache
+	else
+		wipe(cache.list)
+	end
+
+	cache.parent = parent
+	cache.count = num
+	local list = cache.list
+	local children = {parent:GetChildren()}
+	for i = 1, #children do
+		local obj = children[i]
+		if not SmoothZoom.IsBlizzardMapFrame(obj, container) and not (obj.IsForbidden ~= nil and obj:IsForbidden()) then list[#list + 1] = obj end
+	end
+
+	return list
+end
+
+function SmoothZoom.CheckForeignOverlayList(list, minW, minH, contScale)
+	if list == nil then return false end
+	for i = 1, #list do
+		local obj = list[i]
+		local clickEnabled = obj.IsShown ~= nil and obj:IsShown() and ((obj.IsMouseClickEnabled ~= nil and obj:IsMouseClickEnabled() == true) or (obj.IsMouseClickEnabled == nil and obj.IsMouseEnabled ~= nil and obj:IsMouseEnabled() == true))
+		if clickEnabled and obj.GetSize ~= nil then
+			local w, h = obj:GetSize()
+			if type(w) == "number" and type(h) == "number" and not WildMaps:IsSecret(w) and not WildMaps:IsSecret(h) then
+				local objScale = contScale ~= nil and obj.GetEffectiveScale ~= nil and obj:GetEffectiveScale() or nil
+				if type(objScale) == "number" and not WildMaps:IsSecret(objScale) and objScale > 0 then
+					local ratio = objScale / contScale
+					w, h = w * ratio, h * ratio
+				end
+
+				if w >= minW and h >= minH and not SmoothZoom.IsOwnCanvasFrame(obj) and not (obj.IsForbidden ~= nil and obj:IsForbidden()) then return true end
+			end
+		end
+	end
+
+	return false
+end
+
+function SmoothZoom.HasForeignMouseOverlay(container, forceScan)
+	if container == nil or container.GetSize == nil then return false end
+	local cList = SmoothZoom.CollectForeignOverlayCandidates(container, container, "containerOverlayCache")
+	local fList = frame ~= nil and SmoothZoom.CollectForeignOverlayCandidates(frame, container, "frameOverlayCache") or nil
+	local overlays = nil
+	if container.Child ~= nil then
+		local now = GetTime()
+		if forceScan or SmoothZoom.externalCanvas ~= container.Child or SmoothZoom.lastExternalOverlayScan == nil or now - SmoothZoom.lastExternalOverlayScan >= 0.2 then
+			SmoothZoom.lastExternalOverlayScan = now
+			SmoothZoom.ScanExternalChildren(container.Child)
+		end
+
+		overlays = SmoothZoom.externalOverlays
+	end
+
+	if (cList == nil or #cList == 0) and (fList == nil or #fList == 0) and (overlays == nil or #overlays == 0) then return false end
+	local cw, ch = container:GetSize()
+	if type(cw) ~= "number" or type(ch) ~= "number" or WildMaps:IsSecret(cw) or WildMaps:IsSecret(ch) or cw <= 0 or ch <= 0 then return false end
+	local minW, minH = cw * 0.5, ch * 0.5
+	local contScale = container.GetEffectiveScale ~= nil and container:GetEffectiveScale() or 1
+	if type(contScale) ~= "number" or WildMaps:IsSecret(contScale) or contScale <= 0 then contScale = nil end
+	if SmoothZoom.CheckForeignOverlayList(cList, minW, minH, contScale) then return true end
+	if SmoothZoom.CheckForeignOverlayList(fList, minW, minH, contScale) then return true end
+	if SmoothZoom.CheckForeignOverlayList(overlays, minW, minH, contScale) then return true end
+
+	return false
+end
+
+function SmoothZoom.SyncCatcher(container, throttled)
 	if not SmoothZoom.taintFree or container == nil then return end
 	local want = WildMaps:IsOneMap() and not SmoothZoom.IsGamepad()
+	if want then
+		local now = GetTime()
+		local hasOverlay = SmoothZoom.foreignOverlayActive
+		if not throttled or SmoothZoom.lastForeignOverlayCheck == nil or now - SmoothZoom.lastForeignOverlayCheck >= 0.1 then
+			SmoothZoom.lastForeignOverlayCheck = now
+			hasOverlay = SmoothZoom.HasForeignMouseOverlay(container, not throttled)
+			SmoothZoom.foreignOverlayActive = hasOverlay
+		end
+
+		if hasOverlay then want = false end
+	end
 	local catcher = SmoothZoom.catcher
 	if not want then
 		if catcher ~= nil and catcher:IsShown() then catcher:Hide() end
@@ -3979,6 +3820,7 @@ function SmoothZoom.SyncCatcher(container)
 	local targetLevel = math.max(childLevel, container:GetFrameLevel() + 1)
 	if catcher:GetFrameLevel() ~= targetLevel then catcher:SetFrameLevel(targetLevel) end
 	if not catcher:IsShown() then catcher:Show() end
+	SmoothZoom.SyncCatcherRightPassThrough(catcher)
 	SmoothZoom.SyncSidePanelToggle(catcher, targetLevel, true)
 end
 
@@ -4101,6 +3943,7 @@ function SmoothZoom.OnTaintFreeMouseUp(container, button)
 		end
 
 		if cx ~= nil and cy ~= nil and frame ~= nil and frame.ProcessCanvasClickHandlers ~= nil and frame:ProcessCanvasClickHandlers(button, Clamp(cx, 0, 1), Clamp(cy, 0, 1)) then return end
+		if IsModifierKeyDown() and SmoothZoom.questieWaypointHover ~= nil and type(SmoothZoom.questieWaypointHover.Click) == "function" then pcall(SmoothZoom.questieWaypointHover.Click, button) end
 		if not SmoothZoom.OnCanvasClick(frame, "LeftButton", cx, cy) and container.mapID ~= nil and cx ~= nil and cy ~= nil and cx >= 0 and cx <= 1 and cy >= 0 and cy <= 1 and C_Map.GetMapInfoAtPosition ~= nil then
 			local info = C_Map.GetMapInfoAtPosition(container.mapID, cx, cy)
 			if info ~= nil and info.mapID ~= nil and info.mapID ~= container.mapID then WildMaps:SetWorldMapID(info.mapID) end
@@ -4123,7 +3966,8 @@ function SmoothZoom.OnTaintFreeMouseUp(container, button)
 		end
 
 		local ncx, ncy = SmoothZoom.CanvasCursor(container)
-		if ncx ~= nil and ncy ~= nil and frame ~= nil and frame.ProcessCanvasClickHandlers ~= nil and frame:ProcessCanvasClickHandlers(button, Clamp(ncx, 0, 1), Clamp(ncy, 0, 1)) then return end
+		if not SmoothZoom.IsPvPReportContext() and ncx ~= nil and ncy ~= nil and frame ~= nil and frame.ProcessCanvasClickHandlers ~= nil and frame:ProcessCanvasClickHandlers(button, Clamp(ncx, 0, 1), Clamp(ncy, 0, 1)) then return end
+		if IsModifierKeyDown() and SmoothZoom.questieWaypointHover ~= nil and type(SmoothZoom.questieWaypointHover.Click) == "function" then pcall(SmoothZoom.questieWaypointHover.Click, button) end
 		if not SmoothZoom.OnCanvasClick(frame, "RightButton") then
 			local info = container.mapID and C_Map.GetMapInfo(container.mapID)
 			if info ~= nil and info.parentMapID ~= nil and info.parentMapID > 0 then WildMaps:SetWorldMapID(info.parentMapID) end
@@ -4156,7 +4000,21 @@ end
 function SmoothZoom.InstallTaintFreeMouse(container)
 	if SmoothZoom.taintFreeMouseInstalled or container == nil then return end
 	SmoothZoom.taintFreeMouseInstalled = true
-	if SmoothZoom.taintFree then SmoothZoom.SyncCatcher(container) end
+	if SmoothZoom.taintFree then
+		SmoothZoom.SyncCatcher(container)
+		if SmoothZoom.pvpEvents == nil then
+			local ev = CreateFrame("Frame")
+			pcall(ev.RegisterEvent, ev, "PLAYER_ENTERING_WORLD")
+			pcall(ev.RegisterEvent, ev, "ZONE_CHANGED_NEW_AREA")
+			pcall(ev.RegisterEvent, ev, "PLAYER_REGEN_ENABLED")
+			pcall(ev.RegisterEvent, ev, "CVAR_UPDATE")
+			ev:SetScript("OnEvent", function(_, event, cvar)
+				if event == "CVAR_UPDATE" and cvar ~= "enablePVPNotifyAFK" then return end
+				SmoothZoom.SyncCatcherRightPassThrough(SmoothZoom.catcher)
+			end)
+			SmoothZoom.pvpEvents = ev
+		end
+	end
 	container:HookScript("OnHide", function()
 		SmoothZoom.drag = nil
 		SmoothZoom.rightDown = nil
@@ -4576,7 +4434,7 @@ function SmoothZoom.OnUpdate(container, elapsed)
 	if not WildMaps.combatPinsInstalled then WildMaps:InstallCombatPins() end
 	if not taintFree and not SmoothZoom.clickHandlerInstalled then SmoothZoom.InstallClickHandler() end
 	if taintFree then
-		SmoothZoom.SyncCatcher(container)
+		SmoothZoom.SyncCatcher(container, true)
 		if SmoothZoom.view ~= nil then SmoothZoom.EnforceView(container) end
 	end
 
@@ -4642,6 +4500,7 @@ function SmoothZoom.OnUpdate(container, elapsed)
 	end
 
 	if taintFree and (WildMaps:IsOneMap() or SmoothZoom.view ~= nil) then
+		SmoothZoom.SyncQuestiePatrols(container, false)
 		local now = GetTime()
 		if now - (SmoothZoom.lastPinRescale or 0) >= 0.1 then
 			SmoothZoom.lastPinRescale = now
@@ -5017,6 +4876,161 @@ function SmoothZoom.InstallCursorFix()
 	container.GetCursorPosition = SmoothZoom.ScaledCursorPosition
 end
 
+function SmoothZoom.FindQuestiePatrolAtCursor(container, scale)
+	local qWaypoints = SmoothZoom.questieWaypoints
+	local qGeom = SmoothZoom.questieWaypointGeometry
+	local qHover = SmoothZoom.questieWaypointHover
+	if container == nil or container.mapID == nil or container.Child == nil or scale == nil or scale <= 0 then return nil end
+	if qWaypoints == nil or type(qWaypoints.paths) ~= "table" or type(qWaypoints.WorldMapAlpha) ~= "function" then return nil end
+	if qGeom == nil or type(qGeom.Nearest) ~= "function" or type(qGeom.Bounds) ~= "function" then return nil end
+	if qHover == nil or type(qHover.Radius) ~= "function" then return nil end
+	local nx, ny = SmoothZoom.CanvasCursor(container)
+	if nx == nil or ny == nil or nx < 0 or nx > 1 or ny < 0 or ny > 1 then return nil end
+	local childW, childH = container.Child:GetSize()
+	if type(childW) ~= "number" or type(childH) ~= "number" or childW <= 0 or childH <= 0 then return nil end
+	local mapID = container.mapID
+	local routes = {}
+	for path in pairs(qWaypoints.paths) do
+		if type(path) == "table" and path.uiMapId == mapID and type(path.points) == "table" then
+			local okA, alpha = pcall(qWaypoints.WorldMapAlpha, path)
+			if okA and alpha then
+				local okH, hl = pcall(qWaypoints.IsHighlighted, path)
+				local rank = (type(alpha) == "number" and alpha or 1) + ((okH and hl) and 2 or 0)
+				local routeKey = path.route or path
+				local best = routes[routeKey]
+				if best == nil or rank > best.rank then routes[routeKey] = {["path"] = path, ["rank"] = rank} end
+			end
+		end
+	end
+
+	local cache = SmoothZoom.questiePathCache
+	if cache == nil then
+		cache = setmetatable({}, {["__mode"] = "k"})
+		SmoothZoom.questiePathCache = cache
+	end
+
+	local targets = {}
+	for _, shown in pairs(routes) do
+		local path = shown.path
+		local entry = cache[path]
+		if entry == nil or entry.w ~= childW or entry.h ~= childH or entry.count ~= #path.points then
+			local pts = {}
+			for i = 1, #path.points do
+				local pt = path.points[i]
+				pts[i] = {["x"] = pt.x * childW / 100, ["y"] = pt.y * childH / 100}
+			end
+
+			local okB, bounds = pcall(qGeom.Bounds, pts)
+			if okB and bounds ~= nil then
+				entry = {["path"] = path, ["points"] = pts, ["bounds"] = bounds, ["w"] = childW, ["h"] = childH, ["count"] = #path.points}
+				cache[path] = entry
+			else
+				entry = nil
+			end
+		end
+
+		if entry ~= nil then targets[#targets + 1] = entry end
+	end
+
+	if #targets == 0 then return nil end
+	local okR, radius = pcall(qHover.Radius)
+	if not okR or type(radius) ~= "number" or radius <= 0 then return nil end
+	local okN, nearest = pcall(qGeom.Nearest, targets, nx * childW, ny * childH, radius / scale)
+	if not okN or type(nearest) ~= "table" then return nil end
+
+	return nearest.path
+end
+
+function SmoothZoom.SyncQuestiePatrols(container, force)
+	if not SmoothZoom.taintFree or container == nil or container.Child == nil then return end
+	local renderer = SmoothZoom.questieWaypointRenderer
+	if renderer == nil or type(renderer.RedrawAll) ~= "function" then return end
+	local questie = _G.Questie
+	local profile = type(questie) == "table" and type(questie.db) == "table" and questie.db.profile or nil
+	if type(profile) ~= "table" or type(profile.waypointWidth) ~= "number" or profile.waypointWidth <= 0 then return end
+	local scale = SmoothZoom.GetScale(container)
+	if type(scale) ~= "number" or scale <= 0 then return end
+	SmoothZoom.ScanExternalChildren(container.Child)
+	local views = SmoothZoom.questiePatrolViews
+	if views == nil or #views == 0 then return end
+	local targetThickness = profile.waypointWidth / scale
+	local targetRadius
+	if profile.waypointDebugHover and SmoothZoom.questieWaypointHover ~= nil and type(SmoothZoom.questieWaypointHover.Radius) == "function" then
+		local ok, r = pcall(SmoothZoom.questieWaypointHover.Radius)
+		if ok and type(r) == "number" then targetRadius = r / scale end
+	end
+
+	local animating = SmoothZoom.anim ~= nil or SmoothZoom.center ~= nil
+	local driftThreshold = (animating and not force) and 0.15 or 0.002
+	local needRedraw = false
+	for i = 1, #views do
+		local view = views[i]
+		if view:IsShown() and type(view.waypointThickness) == "number" and view.waypointThickness > 0 and math.abs(view.waypointThickness / targetThickness - 1) > driftThreshold then
+			view.waypointThickness = targetThickness
+			if targetRadius ~= nil and view.waypointRadius ~= nil then view.waypointRadius = targetRadius end
+			needRedraw = true
+		end
+	end
+
+	if needRedraw then pcall(renderer.RedrawAll) end
+end
+
+function SmoothZoom.HandleQuestieHoverSet(origSetHover, on, path, icon)
+	if on ~= "map" or SmoothZoom.settingQuestieHover or not SmoothZoom.taintFree or SmoothZoom.catcher == nil or not SmoothZoom.catcher:IsShown() then
+		return origSetHover(on, path, icon)
+	end
+
+	local container = WheelZoom.container
+	local view = SmoothZoom.GetActiveView(container)
+	local blizzScale = container ~= nil and SmoothZoom.GetBlizzardCanvasScale(container) or nil
+	if view == nil or blizzScale == nil or math.abs(view.scale - blizzScale) <= 0.005 then
+		return origSetHover(on, path, icon)
+	end
+
+	local foci = GetMouseFoci and GetMouseFoci()
+	local top = foci and foci[1] or (GetMouseFocus and GetMouseFocus())
+	if top ~= SmoothZoom.catcher and top ~= container then
+		return origSetHover(on, path, icon)
+	end
+
+	local realPath = SmoothZoom.FindQuestiePatrolAtCursor(container, view.scale)
+	SmoothZoom.settingQuestieHover = true
+	local ok, err = pcall(origSetHover, on, realPath, realPath and realPath.owner or nil)
+	SmoothZoom.settingQuestieHover = nil
+	if not ok then error(err, 0) end
+end
+
+function SmoothZoom.InstallQuestiePatrolCompat()
+	if not SmoothZoom.taintFree or SmoothZoom.questiePatrolCompatInstalled then return end
+	local loader = _G.QuestieLoader
+	if type(loader) ~= "table" or type(loader.ImportModule) ~= "function" then return end
+	local okC, qCompat = pcall(loader.ImportModule, loader, "QuestieCompat")
+	local okW, qWaypoints = pcall(loader.ImportModule, loader, "QuestieWaypoints")
+	local okR, qRenderer = pcall(loader.ImportModule, loader, "WaypointRenderer")
+	local okG, qGeom = pcall(loader.ImportModule, loader, "WaypointGeometry")
+	local okH, qHover = pcall(loader.ImportModule, loader, "WaypointHover")
+	if not (okC or okR or okH) then return end
+	SmoothZoom.questiePatrolCompatInstalled = true
+	if okW and type(qWaypoints) == "table" then SmoothZoom.questieWaypoints = qWaypoints end
+	if okR and type(qRenderer) == "table" then SmoothZoom.questieWaypointRenderer = qRenderer end
+	if okG and type(qGeom) == "table" then SmoothZoom.questieWaypointGeometry = qGeom end
+	if okH and type(qHover) == "table" then SmoothZoom.questieWaypointHover = qHover end
+	if okC and type(qCompat) == "table" and type(qCompat.GetMouseFocus) == "function" then
+		local origGetMouseFocus = qCompat.GetMouseFocus
+		qCompat.GetMouseFocus = function(...)
+			local focus = origGetMouseFocus(...)
+			if focus ~= nil and focus == SmoothZoom.catcher and WheelZoom.container ~= nil then return WheelZoom.container end
+
+			return focus
+		end
+	end
+
+	if okH and type(qHover) == "table" and type(qHover.Set) == "function" then
+		local origSetHover = qHover.Set
+		qHover.Set = function(on, path, icon) return SmoothZoom.HandleQuestieHoverSet(origSetHover, on, path, icon) end
+	end
+end
+
 function SmoothZoom.InstallSpokenPlacesDragGuard()
 	local places = _G.SpokenPlaces
 	local container = WheelZoom.container
@@ -5260,7 +5274,7 @@ function MapView.Save(skipIfPending)
 		return
 	end
 
-	if mode == "ZOOM" then
+	if mode == "ZOOM" or mode == "CENTEREDZOOM" then
 		local minScale = SmoothZoom.GetFitScale(container)
 		if minScale == nil or minScale <= 0 then
 			MapView.saved = nil
@@ -5343,9 +5357,8 @@ function MapView.ApplyZoom(container, saved)
 	local minScale = mapID and SmoothZoom.GetFitScale(container)
 	if minScale == nil or minScale <= 0 then return end
 	local x, y = 0.5, 0.5
-	local scale
+	local hasPlayer = false
 	if saved.centered then
-		local hasPlayer = false
 		local pos = C_Map.GetPlayerMapPosition(mapID, "player")
 		if pos ~= nil then
 			local px, py = pos:GetXY()
@@ -5354,26 +5367,21 @@ function MapView.ApplyZoom(container, saved)
 				hasPlayer = true
 			end
 		end
-
-		scale = minScale
-		if hasPlayer and not WildMaps:IsOneMap() then
-			local maxScale = SmoothZoom.GetNativeMaxScale(container)
-			if maxScale ~= nil and maxScale > minScale then scale = maxScale end
-		end
-	else
-		if saved.mapID == mapID and saved.x ~= nil and saved.y ~= nil then
-			x, y = saved.x, saved.y
-		elseif Enum ~= nil and Enum.UIMapType ~= nil then
-			local info = C_Map.GetMapInfo(mapID)
-			if info ~= nil and (info.mapType == Enum.UIMapType.Continent or info.mapType == Enum.UIMapType.World) then
-				local pos = C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(mapID, "player")
-				if pos ~= nil then
-					local px, py = pos:GetXY()
-					if px ~= nil and py ~= nil and not WildMaps:IsSecret(px) and not WildMaps:IsSecret(py) and (px ~= 0 or py ~= 0) then x, y = px, py end
-				end
+	elseif saved.mapID == mapID and saved.x ~= nil and saved.y ~= nil then
+		x, y = saved.x, saved.y
+	elseif Enum ~= nil and Enum.UIMapType ~= nil then
+		local info = C_Map.GetMapInfo(mapID)
+		if info ~= nil and (info.mapType == Enum.UIMapType.Continent or info.mapType == Enum.UIMapType.World) then
+			local pos = C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(mapID, "player")
+			if pos ~= nil then
+				local px, py = pos:GetXY()
+				if px ~= nil and py ~= nil and not WildMaps:IsSecret(px) and not WildMaps:IsSecret(py) and (px ~= 0 or py ~= 0) then x, y = px, py end
 			end
 		end
+	end
 
+	local scale
+	if saved.zoom ~= nil then
 		scale = minScale * saved.zoom
 		if saved.space ~= nil and saved.spaceView ~= nil and saved.spaceView > 0 then
 			local space, span = MapView.SpaceSpan(mapID)
@@ -5386,6 +5394,12 @@ function MapView.ApplyZoom(container, saved)
 		local floorScale = SmoothZoom.GetMinScale(container)
 		if maxScale ~= nil and maxScale > 0 then scale = math.min(scale, maxScale) end
 		if floorScale ~= nil and floorScale > 0 then scale = math.max(scale, floorScale) end
+	else
+		scale = minScale
+		if saved.centered and not saved.keepMinZoom and hasPlayer and not WildMaps:IsOneMap() then
+			local maxScale = SmoothZoom.GetNativeMaxScale(container)
+			if maxScale ~= nil and maxScale > minScale then scale = maxScale end
+		end
 	end
 
 	if MapView.IsViewAlreadyAt(container, mapID, scale, x, y) then
@@ -5575,6 +5589,18 @@ function MapView.Restore()
 	if mode == "PLAYER" then return end
 	if mode == "CENTERED" then
 		saved = {["centered"] = true}
+	elseif mode == "CENTEREDZOOM" then
+		if saved ~= nil and saved.zoom ~= nil then
+			saved = {
+				["centered"] = true,
+				["mapID"] = saved.mapID,
+				["zoom"] = saved.zoom,
+				["space"] = saved.space,
+				["spaceView"] = saved.spaceView,
+			}
+		else
+			saved = {["centered"] = true, ["keepMinZoom"] = true}
+		end
 	elseif saved == nil or (mode == "ZOOM") ~= (saved.zoom ~= nil) then
 		return
 	end
@@ -5603,6 +5629,8 @@ if frame ~= nil and WheelZoom.container ~= nil then
 		SmoothZoom.rightDown = nil
 		SmoothZoom.minDrag = nil
 		SmoothZoom.scaleAppliedMapID = nil
+		SmoothZoom.lastForeignOverlayCheck = nil
+		SmoothZoom.foreignOverlayActive = nil
 		SmoothZoom.RestoreQuestBlobs(WheelZoom.container)
 		WaypointOverlay.Hide()
 	end)
@@ -5634,6 +5662,7 @@ MapLevelZoom.loader:RegisterEvent("PLAYER_LOGIN")
 MapLevelZoom.loader:SetScript("OnEvent", function(sel)
 	sel:UnregisterAllEvents()
 	SmoothZoom.InstallCursorFix()
+	SmoothZoom.InstallQuestiePatrolCompat()
 	SmoothZoom.InstallSpokenPlacesDragGuard()
 	C_Timer.After(WheelZoom.installDelay, MapLevelZoom.Install)
 	if C_InputInterfaceStyle == nil then WildMaps:InstallCombatPins() end

@@ -44,6 +44,12 @@ local Guild = WildMaps:CreateGuildMap({
 })
 
 if Guild == nil then return end
+local baseSend = Guild.Send
+Guild.Send = function(message)
+	if WildMaps.Comm ~= nil and WildMaps.Comm.IsMuted ~= nil and WildMaps.Comm.IsMuted("mapmu") then return false end
+
+	return baseSend(message)
+end
 WildMaps.GuildMembers = Guild
 function WildMaps:RefreshGuildMembers()
 	Guild.Refresh()

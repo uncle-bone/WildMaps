@@ -151,6 +151,10 @@ local function GetPlayerFaction()
 	return pf
 end
 
+function WildMaps:GetTownData()
+	return AreaPOIs.data
+end
+
 function WildMaps:SetTownData(dataFlavor, data)
 	if dataFlavor ~= flavor or type(data) ~= "table" then return end
 	AreaPOIs.data = data

@@ -546,10 +546,17 @@ function D4:OnEvent(frame, callback, from)
     end)
 end
 
-local function ForeachVarArgs(callback, ...)
-    local num = select("#", ...)
-    for x = 1, num do
-        local ele = select(x, ...)
+local function CollectFrameValues(getter, frame)
+    return {getter(frame)}
+end
+
+local function ForeachFrameValues(frame, countGetter, valueGetter, callback)
+    local okNum, num = pcall(countGetter, frame)
+    if not okNum or not D4:CanAccessValue(num) or type(num) ~= "number" or num <= 0 then return end
+    local okList, list = pcall(CollectFrameValues, valueGetter, frame)
+    if not okList or type(list) ~= "table" then return end
+    for x = 1, #list do
+        local ele = list[x]
         if ele == nil then return end
         if ele.IsForbidden == nil or not ele:IsForbidden() then
             local ret = callback(ele, x)
@@ -575,7 +582,7 @@ function D4:ForeachChildren(frame, callback, from)
         D4:MSG("[ForeachChildren] Missing Callback", from)
         return
     end
-    return ForeachVarArgs(callback, frame:GetChildren())
+    return ForeachFrameValues(frame, frame.GetNumChildren, frame.GetChildren, callback)
 end
 
 function D4:ForeachRegions(frame, callback, from)
@@ -595,7 +602,7 @@ function D4:ForeachRegions(frame, callback, from)
         D4:MSG("[ForeachRegions] Missing Callback", from)
         return
     end
-    return ForeachVarArgs(callback, frame:GetRegions())
+    return ForeachFrameValues(frame, frame.GetNumRegions, frame.GetRegions, callback)
 end
 
 local safeExecState = _G["D4SafeExecState"]
@@ -808,14 +815,19 @@ function D4:IsAddonLoaded(name, from)
     return D4:IsAddOnLoaded(name, from)
 end
 
+local atlasExistsCache = {}
 function D4:AtlasExists(atlas)
     if type(atlas) ~= "string" or atlas == "" then return false end
+    local cached = atlasExistsCache[atlas]
+    if cached ~= nil then return cached end
+    local exists = false
     if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
-        return true
+        exists = true
     elseif GetAtlasInfo and GetAtlasInfo(atlas) then
-        return true
+        exists = true
     end
-    return false
+    atlasExistsCache[atlas] = exists
+    return exists
 end
 
 local function InstallFixIconChat()

@@ -6,13 +6,146 @@ local Services = {
 	version = 0,
 	worldCache = {},
 	minimapCache = {},
+	mapEntriesWorld = {entries = {}},
+	mapEntriesMinimap = {entries = {}},
+	primaryByMask = {},
 	availableBits = nil,
+	availableBits2 = nil,
 	localNames = {},
 	missingNames = {},
 	byKey = {},
-	byBit = {},
+	byBit = {{}, {}},
 	leaves = {},
+	eventsCacheSeconds = 60,
+	eventsCheckedAt = nil,
+	activeEvents = nil,
+	activeEventsSig = nil,
+	lastCalendarActive = nil,
+	lastCalendarDay = nil,
+	calendarReady = false,
+	calendarRequested = false,
 }
+
+Services.holidayOrder = {
+	"winterveil",
+	"lunar",
+	"love",
+	"noblegarden",
+	"childrensweek",
+	"midsummer",
+	"brewfest",
+	"harvest",
+	"hallows",
+	"dayofthedead",
+	"pilgrims",
+	"fireworks",
+	"dmf_elwynn",
+	"dmf_mulgore",
+	"dmf_terokkar",
+}
+
+Services.holidays = {
+	winterveil = {
+		ids = {[141] = true},
+		fixed = {{12, 15, 1, 2}},
+		titles = {"Winter Veil", "Winterhauch"},
+	},
+	lunar = {
+		ids = {[327] = true},
+		titles = {"Lunar Festival", "Mondfest"},
+		years = {
+			[2025] = {1, 28, 2, 11},
+			[2026] = {2, 16, 3, 2},
+			[2027] = {2, 5, 2, 19},
+			[2028] = {1, 25, 2, 8},
+			[2029] = {2, 12, 2, 26},
+			[2030] = {2, 2, 2, 16},
+			[2031] = {1, 22, 2, 5},
+			[2032] = {2, 10, 2, 24},
+		},
+	},
+	love = {
+		ids = {[335] = true, [423] = true},
+		fixed = {{2, 7, 2, 21}},
+		titles = {"Love is in the Air", "Liebe liegt in der Luft"},
+	},
+	noblegarden = {
+		ids = {[181] = true},
+		easter = true,
+		titles = {"Noblegarden", "Nobelgarten"},
+	},
+	childrensweek = {
+		ids = {[201] = true},
+		fixed = {{4, 28, 5, 8}},
+		titles = {"Children's Week", "Kinderwoche"},
+	},
+	midsummer = {
+		ids = {[341] = true},
+		fixed = {{6, 21, 7, 5}},
+		titles = {"Midsummer", "Sonnenwendfest"},
+	},
+	brewfest = {
+		ids = {[372] = true},
+		fixed = {{9, 20, 10, 6}},
+		titles = {"Brewfest", "Braufest"},
+	},
+	harvest = {
+		ids = {[321] = true},
+		titles = {"Harvest Festival", "Erntedankfest"},
+		years = {
+			[2025] = {9, 29, 10, 6},
+			[2026] = {9, 18, 9, 25},
+			[2027] = {9, 8, 9, 15},
+			[2028] = {9, 26, 10, 3},
+			[2029] = {9, 15, 9, 22},
+			[2030] = {9, 5, 9, 12},
+			[2031] = {9, 24, 10, 1},
+			[2032] = {9, 12, 9, 19},
+		},
+	},
+	hallows = {
+		ids = {[324] = true},
+		fixed = {{10, 18, 11, 1}},
+		titles = {"Hallow's End", "Schlotternächte"},
+	},
+	dayofthedead = {
+		ids = {[409] = true},
+		fixed = {{11, 1, 11, 3}},
+		titles = {"Day of the Dead", "Tag der Toten"},
+	},
+	pilgrims = {
+		ids = {[404] = true},
+		thanksgiving = true,
+		titles = {"Pilgrim's Bounty", "Pilgerfreudenfest"},
+	},
+	fireworks = {
+		ids = {[62] = true},
+		fixed = {{12, 31, 1, 1}, {7, 4, 7, 4}},
+		titles = {"Fireworks Spectacular", "Feuerwerk"},
+	},
+	dmf_elwynn = {
+		ids = {[374] = true},
+		dmfSite = "elwynn",
+	},
+	dmf_mulgore = {
+		ids = {[375] = true},
+		dmfSite = "mulgore",
+	},
+	dmf_terokkar = {
+		ids = {[376] = true},
+		dmfSite = "terokkar",
+	},
+}
+
+Services.holidayByID = {}
+for _, key in ipairs(Services.holidayOrder) do
+	local holiday = Services.holidays[key]
+	if holiday ~= nil and holiday.ids ~= nil then
+		for id in pairs(holiday.ids) do
+			Services.holidayByID[id] = key
+		end
+	end
+end
 
 WildMaps.NpcServices = Services
 local function HasBit(mask, bitVal)
@@ -58,19 +191,20 @@ Services.tree = {
 		file = "Interface\\GossipFrame\\VendorGossipIcon",
 		children = {
 			{
-				id = "vendor",
-				key = "NPCSERVICE_VENDOR",
-				bit = 1,
-				priority = 15,
-				default = false,
-				label = "LID_NPCSERVICE_VENDOR",
-				file = "Interface\\GossipFrame\\VendorGossipIcon",
+				id = "repair",
+				key = "NPCSERVICE_REPAIR",
+				bit = 4,
+				priority = 13,
+				default = true,
+				label = "LID_NPCSERVICE_REPAIR",
+				atlas = {"Repair"},
+				file = "Interface\\Minimap\\Tracking\\Repair",
 			},
 			{
 				id = "ammo",
 				key = "NPCSERVICE_AMMO",
 				bit = 2,
-				priority = 13,
+				priority = 18,
 				default = false,
 				label = "LID_NPCSERVICE_AMMO",
 				atlas = {"Ammunition"},
@@ -79,14 +213,101 @@ Services.tree = {
 				ringColor = {0.85, 0.72, 0.4},
 			},
 			{
-				id = "repair",
-				key = "NPCSERVICE_REPAIR",
+				id = "tradegoods",
+				key = "NPCSERVICE_TRADEGOODS",
+				bit = 1,
+				maskSlot = 2,
+				priority = 21,
+				default = false,
+				added = "2026-12-28",
+				label = "LID_NPCSERVICE_TRADEGOODS",
+				file = "Interface\\Icons\\INV_Crate_01",
+				ringed = true,
+				ringColor = {0.86, 0.68, 0.38},
+			},
+			{
+				id = "reagents",
+				key = "NPCSERVICE_REAGENTS",
+				bit = 2,
+				maskSlot = 2,
+				priority = 15,
+				default = false,
+				added = "2026-12-28",
+				label = "LID_NPCSERVICE_REAGENTS",
+				atlas = {"Reagents"},
+				file = "Interface\\Minimap\\Tracking\\Reagents",
+			},
+			{
+				id = "poisons",
+				key = "NPCSERVICE_POISONS",
 				bit = 4,
+				maskSlot = 2,
 				priority = 14,
-				default = true,
-				label = "LID_NPCSERVICE_REPAIR",
-				atlas = {"Repair"},
-				file = "Interface\\Minimap\\Tracking\\Repair",
+				default = false,
+				added = "2026-12-28",
+				label = "LID_NPCSERVICE_POISONS",
+				atlas = {"Poisons"},
+				file = "Interface\\Minimap\\Tracking\\Poisons",
+			},
+			{
+				id = "bags",
+				key = "NPCSERVICE_BAGS",
+				bit = 8,
+				maskSlot = 2,
+				priority = 17,
+				default = false,
+				added = "2026-12-28",
+				label = "LID_NPCSERVICE_BAGS",
+				file = "Interface\\Icons\\INV_Misc_Bag_08",
+				ringed = true,
+				ringColor = {0.78, 0.56, 0.34},
+			},
+			{
+				id = "potions",
+				key = "NPCSERVICE_POTIONS",
+				bit = 16,
+				maskSlot = 2,
+				priority = 16,
+				default = false,
+				added = "2026-12-28",
+				label = "LID_NPCSERVICE_POTIONS",
+				file = "Interface\\Icons\\INV_Potion_51",
+				ringed = true,
+				ringColor = {0.9, 0.32, 0.32},
+			},
+			{
+				id = "food",
+				key = "NPCSERVICE_FOOD",
+				bit = 32,
+				maskSlot = 2,
+				priority = 19,
+				default = false,
+				added = "2026-12-28",
+				label = "LID_NPCSERVICE_FOOD",
+				atlas = {"Food"},
+				file = "Interface\\Minimap\\Tracking\\Food",
+			},
+			{
+				id = "drinks",
+				key = "NPCSERVICE_DRINKS",
+				bit = 64,
+				maskSlot = 2,
+				priority = 20,
+				default = false,
+				added = "2026-12-28",
+				label = "LID_NPCSERVICE_DRINKS",
+				file = "Interface\\Icons\\INV_Drink_07",
+				ringed = true,
+				ringColor = {0.35, 0.72, 1},
+			},
+			{
+				id = "vendor",
+				key = "NPCSERVICE_VENDOR",
+				bit = 1,
+				priority = 22,
+				default = false,
+				label = "LID_NPCSERVICE_VENDOR",
+				file = "Interface\\GossipFrame\\VendorGossipIcon",
 			},
 		},
 	},
@@ -169,6 +390,32 @@ Services.tree = {
 				file = "Interface\\Icons\\INV_Chest_Cloth_17",
 				ringedIfFile = true,
 				ringColor = {0.75, 0.42, 1},
+			},
+			{
+				id = "anvil",
+				key = "NPCSERVICE_ANVIL",
+				bit = 128,
+				maskSlot = 2,
+				priority = 23,
+				default = false,
+				added = "2026-12-28",
+				label = "LID_NPCSERVICE_ANVIL",
+				file = "Interface\\Icons\\Trade_BlackSmithing",
+				ringed = true,
+				ringColor = {0.72, 0.78, 0.86},
+			},
+			{
+				id = "forge",
+				key = "NPCSERVICE_FORGE",
+				bit = 256,
+				maskSlot = 2,
+				priority = 24,
+				default = false,
+				added = "2026-12-28",
+				label = "LID_NPCSERVICE_FORGE",
+				file = "Interface\\Icons\\Spell_Fire_Fire",
+				ringed = true,
+				ringColor = {1, 0.52, 0.16},
 			},
 		},
 	},
@@ -403,8 +650,10 @@ local function IndexTree(nodes)
 		if node.children ~= nil then
 			IndexTree(node.children)
 		elseif node.key ~= nil then
+			node.maskSlot = node.maskSlot or 1
+			node.minimapKey = node.key .. "_MINIMAP"
 			Services.byKey[node.key] = node
-			Services.byBit[node.bit] = node
+			Services.byBit[node.maskSlot][node.bit] = node
 			tinsert(Services.leaves, node)
 		end
 	end
@@ -418,30 +667,39 @@ end
 
 table.sort(Services.byPriority, function(a, b)
 	if a.priority ~= b.priority then return a.priority < b.priority end
+	if a.maskSlot ~= b.maskSlot then return a.maskSlot < b.maskSlot end
 
 	return a.bit < b.bit
 end)
 
 function Services.GetAvailableBits()
-	if Services.availableBits ~= nil then return Services.availableBits end
-	local bits = 0
+	if Services.availableBits ~= nil then return Services.availableBits, Services.availableBits2 end
+	local bits1, bits2 = 0, 0
 	local data = WildMaps.NPCSERVICES
 	if type(data) == "table" then
 		for _, rows in pairs(data) do
 			for _, row in ipairs(rows) do
-				bits = BitOr(bits, row[6] or 0)
+				bits1 = BitOr(bits1, row[6] or 0)
+				local vm = row[8]
+				if vm ~= nil and vm ~= 0 then bits2 = BitOr(bits2, vm) end
 			end
 		end
 	end
 
-	Services.availableBits = bits
+	Services.availableBits = bits1
+	Services.availableBits2 = bits2
 
-	return bits
+	return bits1, bits2
 end
 
 function Services.IsNodeAvailable(node)
 	if node == nil then return false end
-	if node.bit ~= nil then return HasBit(Services.GetAvailableBits(), node.bit) end
+	if node.bit ~= nil then
+		local avail1, avail2 = Services.GetAvailableBits()
+
+		return HasBit(node.maskSlot == 2 and avail2 or avail1, node.bit)
+	end
+
 	if node.children ~= nil then
 		for _, child in ipairs(node.children) do
 			if Services.IsNodeAvailable(child) then return true end
@@ -487,14 +745,34 @@ function Services.GetOption(key, default)
 	return MAUTTAB[key] == true
 end
 
-function Services.GetActiveMask()
-	local avail = Services.GetAvailableBits()
-	local mask = 0
-	for _, leaf in ipairs(Services.leaves) do
-		if HasBit(avail, leaf.bit) and Services.GetOption(leaf.key, leaf.default) then mask = BitOr(mask, leaf.bit) end
+function Services.GetMinimapOption(key, default)
+	if type(MAUTTAB) == "table" then
+		local mmVal = MAUTTAB[key .. "_MINIMAP"]
+		if mmVal ~= nil then return mmVal == true end
 	end
 
-	return mask
+	return Services.GetOption(key, default)
+end
+
+function Services.KeepMinimapState(key, default)
+	MAUTTAB = MAUTTAB or {}
+	local mmKey = key .. "_MINIMAP"
+	if MAUTTAB[mmKey] == nil then MAUTTAB[mmKey] = Services.GetOption(key, default) end
+end
+
+function Services.GetActiveMask(minimap)
+	local avail1, avail2 = Services.GetAvailableBits()
+	local mask1, mask2 = 0, 0
+	local getter = minimap and Services.GetMinimapOption or Services.GetOption
+	for _, leaf in ipairs(Services.leaves) do
+		if leaf.maskSlot == 2 then
+			if HasBit(avail2, leaf.bit) and getter(leaf.key, leaf.default) then mask2 = BitOr(mask2, leaf.bit) end
+		elseif HasBit(avail1, leaf.bit) and getter(leaf.key, leaf.default) then
+			mask1 = BitOr(mask1, leaf.bit)
+		end
+	end
+
+	return mask1, mask2
 end
 
 function Services.GetGroupState(node)
@@ -528,6 +806,7 @@ function Services.SetGroupState(node, value)
 			if child.children ~= nil then
 				Walk(child.children)
 			elseif Services.IsNodeAvailable(child) then
+				Services.KeepMinimapState(child.key, child.default)
 				WildMaps:SV(MAUTTAB, child.key, target)
 				if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox(child.key, target) end
 			end
@@ -537,8 +816,43 @@ function Services.SetGroupState(node, value)
 	if node.children ~= nil then
 		Walk(node.children)
 	elseif node.key ~= nil then
+		Services.KeepMinimapState(node.key, node.default)
 		WildMaps:SV(MAUTTAB, node.key, target)
 		if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox(node.key, target) end
+	end
+
+	if target then
+		if MAUTTAB[Services.pinsKey .. "_ENABLED"] == false then
+			WildMaps:SV(MAUTTAB, Services.pinsKey .. "_ENABLED", true)
+			if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox(Services.pinsKey .. "_ENABLED", true) end
+		end
+
+		if not WildMaps:GetPinScopeSetting(Services.pinsKey, true, false) then WildMaps:SV(MAUTTAB, Services.pinsKey, true) end
+	end
+
+	WildMaps:RefreshNpcServices()
+end
+
+function Services.SetNodeBoth(node, value)
+	if node == nil then return end
+	MAUTTAB = MAUTTAB or {}
+	local target = value == true
+	local function Walk(children)
+		for _, child in ipairs(children or {}) do
+			if child.children ~= nil then
+				Walk(child.children)
+			elseif Services.IsNodeAvailable(child) then
+				WildMaps:SV(MAUTTAB, child.key, target)
+				WildMaps:SV(MAUTTAB, child.minimapKey, target)
+			end
+		end
+	end
+
+	if node.children ~= nil then
+		Walk(node.children)
+	elseif node.key ~= nil then
+		WildMaps:SV(MAUTTAB, node.key, target)
+		WildMaps:SV(MAUTTAB, node.minimapKey or (node.key .. "_MINIMAP"), target)
 	end
 
 	if target and not WildMaps:GetPinScopeSetting(Services.pinsKey, true, false) then WildMaps:SV(MAUTTAB, Services.pinsKey, true) end
@@ -567,35 +881,415 @@ function Services.GetCreatureName(npcID, fallback)
 	return fallback
 end
 
-function Services.FindPrimaryLeaf(matched)
+function Services.FindPrimaryLeaf(matched1, matched2)
+	local key = matched1 + matched2 * 536870912
+	local cached = Services.primaryByMask[key]
+	if cached ~= nil then return cached or nil end
 	for _, leaf in ipairs(Services.byPriority) do
-		if HasBit(matched, leaf.bit) then return leaf end
+		if HasBit(leaf.maskSlot == 2 and matched2 or matched1, leaf.bit) then
+			Services.primaryByMask[key] = leaf
+
+			return leaf
+		end
+	end
+
+	Services.primaryByMask[key] = false
+
+	return nil
+end
+
+function Services.CanRead(...)
+	local isSecret = issecretvalue
+	local canAccess = canaccessvalue
+	local isSecretTable = issecrettable
+	local canAccessTable = canaccesstable
+	if isSecret == nil and isSecretTable == nil then return true end
+	for i = 1, select("#", ...) do
+		local value = select(i, ...)
+		if value ~= nil then
+			if type(value) == "table" and isSecretTable ~= nil then
+				local ok, secret = pcall(isSecretTable, value)
+				if not ok or secret == true then
+					if canAccessTable == nil then return false end
+					local okAccess, accessible = pcall(canAccessTable, value)
+					if not okAccess or accessible ~= true then return false end
+				end
+			end
+
+			if isSecret ~= nil then
+				local ok, secret = pcall(isSecret, value)
+				if not ok or secret == true then
+					if canAccess == nil then return false end
+					local okAccess, accessible = pcall(canAccess, value)
+					if not okAccess or accessible ~= true then return false end
+				end
+			end
+		end
+	end
+
+	return true
+end
+
+function Services.IsCalendarCVarDisabled(name)
+	local ok, val
+	if C_CVar ~= nil and C_CVar.GetCVarBool ~= nil then
+		ok, val = pcall(C_CVar.GetCVarBool, name)
+	elseif GetCVarBool ~= nil then
+		ok, val = pcall(GetCVarBool, name)
+	else
+		return false
+	end
+
+	return ok and Services.CanRead(val) and val == false
+end
+
+function Services.EventDayKey(info)
+	if type(info) ~= "table" or not Services.CanRead(info) then return nil end
+	local rawYear, rawMonth, rawDay = info.year, info.month, info.monthDay
+	if not Services.CanRead(rawYear, rawMonth, rawDay) then return nil end
+	local year, month, day = tonumber(rawYear), tonumber(rawMonth), tonumber(rawDay)
+	if year == nil or year <= 0 or month == nil or month <= 0 or day == nil or day <= 0 then return nil end
+
+	return year * 10000 + month * 100 + day
+end
+
+function Services.EventTimeValue(info)
+	if type(info) ~= "table" or not Services.CanRead(info) then return nil end
+	local rawYear, rawMonth, rawDay, rawHour, rawMinute = info.year, info.month, info.monthDay, info.hour, info.minute
+	if not Services.CanRead(rawYear, rawMonth, rawDay, rawHour, rawMinute) then return nil end
+	local year, month, day = tonumber(rawYear), tonumber(rawMonth), tonumber(rawDay)
+	if year == nil or year <= 0 or month == nil or month <= 0 or day == nil or day <= 0 then return nil end
+
+	return ((year * 100 + month) * 100 + day) * 10000 + (tonumber(rawHour) or 0) * 100 + (tonumber(rawMinute) or 0)
+end
+
+function Services.GetEventNow()
+	if C_DateAndTime ~= nil and C_DateAndTime.GetCurrentCalendarTime ~= nil then
+		local ok, now = pcall(C_DateAndTime.GetCurrentCalendarTime)
+		if ok and type(now) == "table" and Services.CanRead(now) and Services.CanRead(now.year, now.month, now.monthDay, now.hour, now.minute) and type(now.year) == "number" and type(now.month) == "number" and type(now.monthDay) == "number" then
+			return {
+				year = now.year,
+				month = now.month,
+				monthDay = now.monthDay,
+				hour = tonumber(now.hour) or 0,
+				minute = tonumber(now.minute) or 0,
+			}
+		end
+	end
+
+	if date ~= nil then
+		local stamp = date("*t")
+		if type(stamp) == "table" then
+			return {
+				year = stamp.year,
+				month = stamp.month,
+				monthDay = stamp.day,
+				hour = stamp.hour or 0,
+				minute = stamp.min or 0,
+			}
+		end
 	end
 
 	return nil
 end
 
-function Services.BuildRowEntry(mapID, row, activeMask, playerFaction, playerClass, allClasses)
+function Services.IsInMonthDayRange(month, day, startMonth, startDay, endMonth, endDay)
+	local value = month * 100 + day
+	local startValue = startMonth * 100 + startDay
+	local endValue = endMonth * 100 + endDay
+	if startValue <= endValue then return value >= startValue and value <= endValue end
+
+	return value >= startValue or value <= endValue
+end
+
+function Services.IsInEasterWindow(now)
+	if now == nil or time == nil then return false end
+	local y = now.year
+	local a = y % 19
+	local b = math.floor(y / 100)
+	local c = y % 100
+	local d = math.floor(b / 4)
+	local e = b % 4
+	local f = math.floor((b + 8) / 25)
+	local g = math.floor((b - f + 1) / 3)
+	local h = (19 * a + b - d - g + 15) % 30
+	local i = math.floor(c / 4)
+	local k = c % 4
+	local l = (32 + 2 * e + 2 * i - h - k) % 7
+	local m = math.floor((a + 11 * h + 22 * l) / 451)
+	local eMonth = math.floor((h + l - 7 * m + 114) / 31)
+	local eDay = ((h + l - 7 * m + 114) % 31) + 1
+	local easterNoon = time({year = y, month = eMonth, day = eDay, hour = 12, min = 0, sec = 0})
+	local curNoon = time({year = y, month = now.month, day = now.monthDay, hour = 12, min = 0, sec = 0})
+	if easterNoon == nil or curNoon == nil then return false end
+	local deltaDays = math.floor((curNoon - easterNoon) / 86400 + 0.5)
+
+	return deltaDays >= 1 and deltaDays <= 8
+end
+
+function Services.IsInThanksgivingWindow(now)
+	if now == nil or (now.month ~= 11 and now.month ~= 12) or time == nil or date == nil then return false end
+	local nov1Epoch = time({year = now.year, month = 11, day = 1, hour = 12, min = 0, sec = 0})
+	if nov1Epoch == nil then return false end
+	local nov1 = date("*t", nov1Epoch)
+	if type(nov1) ~= "table" then return false end
+	local firstThu = 1 + ((5 - nov1.wday + 7) % 7)
+	local fourthThu = firstThu + 21
+	local thuNoon = time({year = now.year, month = 11, day = fourthThu, hour = 12, min = 0, sec = 0})
+	local curNoon = time({year = now.year, month = now.month, day = now.monthDay, hour = 12, min = 0, sec = 0})
+	if thuNoon == nil or curNoon == nil then return false end
+	local deltaDays = math.floor((curNoon - thuNoon) / 86400 + 0.5)
+
+	return deltaDays >= -4 and deltaDays <= 3
+end
+
+function Services.IsHolidayFallbackActive(holiday, now)
+	if holiday == nil then return false end
+	if holiday.dmfSite ~= nil then
+		if WildMaps.DarkmoonFaire ~= nil and WildMaps.DarkmoonFaire.GetStatus ~= nil then
+			local status = WildMaps.DarkmoonFaire.GetStatus(holiday.dmfSite)
+			if type(status) == "table" and status.state == "active" then return true end
+		end
+
+		return false
+	end
+
+	if now == nil then return false end
+	if holiday.fixed ~= nil then
+		for _, w in ipairs(holiday.fixed) do
+			if Services.IsInMonthDayRange(now.month, now.monthDay, w[1], w[2], w[3], w[4]) then return true end
+		end
+
+		return false
+	end
+
+	if holiday.years ~= nil then
+		local w = holiday.years[now.year]
+		if w ~= nil then return Services.IsInMonthDayRange(now.month, now.monthDay, w[1], w[2], w[3], w[4]) end
+
+		return false
+	end
+
+	if holiday.easter then return Services.IsInEasterWindow(now) end
+	if holiday.thanksgiving then return Services.IsInThanksgivingWindow(now) end
+
+	return false
+end
+
+function Services.MatchHolidayEvent(event)
+	if type(event) ~= "table" or not Services.CanRead(event) then return nil end
+	local rawID, rawTitle = event.eventID, event.title
+	local eventID = Services.CanRead(rawID) and tonumber(rawID) or nil
+	if eventID ~= nil then
+		local byID = Services.holidayByID[eventID]
+		if byID ~= nil then return byID end
+	end
+
+	local title = Services.CanRead(rawTitle) and type(rawTitle) == "string" and rawTitle or nil
+	if title ~= nil then
+		for _, key in ipairs(Services.holidayOrder) do
+			local holiday = Services.holidays[key]
+			if holiday ~= nil and holiday.titles ~= nil then
+				for _, needle in ipairs(holiday.titles) do
+					if string.find(title, needle, 1, true) ~= nil then return key end
+				end
+			end
+		end
+	end
+
+	return nil
+end
+
+function Services.ReadCalendarHoliday(event, nowValue)
+	if type(event) ~= "table" then return nil, nil end
+	if not Services.CanRead(event) then return false, nil end
+	local seqType, calType, evType = event.sequenceType, event.calendarType, event.eventType
+	if not Services.CanRead(seqType, calType, evType) then return false, nil end
+	if seqType == "INFO" then return true, nil end
+	local isHoliday = calType == "HOLIDAY" or (Enum ~= nil and Enum.CalendarEventType ~= nil and evType == Enum.CalendarEventType.Holiday)
+	if not isHoliday then return true, nil end
+	if not Services.CanRead(event.eventID) and not Services.CanRead(event.title) then return false, nil end
+	local key = Services.MatchHolidayEvent(event)
+	if key == nil then return true, nil end
+	local startValue = Services.EventTimeValue(event.startTime)
+	local endValue = Services.EventTimeValue(event.endTime)
+	if startValue ~= nil and endValue ~= nil and endValue < startValue then endValue = nil end
+	if (startValue == nil or nowValue >= startValue) and (endValue == nil or nowValue <= endValue) then return true, key end
+
+	return true, nil
+end
+
+function Services.ScanCalendarEvents(now)
+	if Services.IsCalendarCVarDisabled("calendarShowHolidays") then return nil end
+	if type(now) ~= "table" or not Services.CanRead(now) then return nil end
+	local nowYear, nowMonth, nowDay = now.year, now.month, now.monthDay
+	if not Services.CanRead(nowYear, nowMonth, nowDay) or nowYear == nil or nowMonth == nil or nowDay == nil then return nil end
+	if C_Calendar == nil or C_Calendar.GetMonthInfo == nil or C_Calendar.GetNumDayEvents == nil or C_Calendar.GetDayEvent == nil then return nil end
+	local okInfo, info = pcall(C_Calendar.GetMonthInfo, 0)
+	if not okInfo or type(info) ~= "table" or not Services.CanRead(info) then return nil end
+	local infoYear, infoMonth = info.year, info.month
+	if not Services.CanRead(infoYear, infoMonth) or infoYear == nil or infoMonth == nil then return nil end
+	local offset = (nowYear - infoYear) * 12 + (nowMonth - infoMonth)
+	if offset < -1 or offset > 1 then return nil end
+	local okCount, count = pcall(C_Calendar.GetNumDayEvents, offset, nowDay)
+	if not okCount or not Services.CanRead(count) or type(count) ~= "number" then return nil end
+	if count == 0 and not Services.calendarReady then return nil end
+
+	local active = {}
+	for _, key in ipairs(Services.holidayOrder) do
+		active[key] = false
+	end
+
+	local nowValue = Services.EventTimeValue(now)
+	if nowValue == nil then return nil end
+	local sawSecret = false
+	local readableCount = 0
+	for idx = 1, count do
+		local okEvent, event = pcall(C_Calendar.GetDayEvent, offset, nowDay, idx)
+		if okEvent then
+			local readable, key = Services.ReadCalendarHoliday(event, nowValue)
+			if readable == false then
+				sawSecret = true
+			elseif readable == true then
+				readableCount = readableCount + 1
+				if key ~= nil then active[key] = true end
+			end
+		end
+	end
+
+	if sawSecret and readableCount == 0 then return nil end
+
+	return active, sawSecret
+end
+
+function Services.BuildEventsSignature(active)
+	local parts = {"m" .. tostring(active ~= nil and active.month or 0)}
+	if active ~= nil then
+		for _, key in ipairs(Services.holidayOrder) do
+			if active[key] then tinsert(parts, key) end
+		end
+	end
+
+	return table.concat(parts, ":")
+end
+
+function Services.EvaluateEvents()
+	local now = Services.GetEventNow()
+	local dayKey = Services.EventDayKey(now)
+	local calActive, sawSecret = Services.ScanCalendarEvents(now)
+	local active = {}
+	local fromCalendar = false
+	if calActive ~= nil then
+		fromCalendar = true
+		if not sawSecret and dayKey ~= nil then
+			Services.lastCalendarActive = calActive
+			Services.lastCalendarDay = dayKey
+		end
+
+		for _, key in ipairs(Services.holidayOrder) do
+			active[key] = calActive[key] == true
+		end
+	elseif Services.lastCalendarActive ~= nil and dayKey ~= nil and Services.lastCalendarDay == dayKey then
+		fromCalendar = true
+		for _, key in ipairs(Services.holidayOrder) do
+			active[key] = Services.lastCalendarActive[key] == true
+		end
+	else
+		for _, key in ipairs(Services.holidayOrder) do
+			active[key] = Services.IsHolidayFallbackActive(Services.holidays[key], now)
+		end
+	end
+
+	if fromCalendar and not (active.dmf_elwynn or active.dmf_mulgore or active.dmf_terokkar) and Services.IsCalendarCVarDisabled("calendarShowDarkmoon") then
+		for _, key in ipairs({"dmf_elwynn", "dmf_mulgore", "dmf_terokkar"}) do
+			if Services.IsHolidayFallbackActive(Services.holidays[key], now) then active[key] = true end
+		end
+	end
+
+	active.month = now ~= nil and now.month or 0
+
+	return active, Services.BuildEventsSignature(active)
+end
+
+function Services.GetActiveEvents()
+	local stamp = GetTime ~= nil and GetTime() or 0
+	if Services.activeEvents == nil or Services.eventsCheckedAt == nil or stamp - Services.eventsCheckedAt >= Services.eventsCacheSeconds then
+		local prevSig = Services.activeEventsSig
+		Services.activeEvents, Services.activeEventsSig = Services.EvaluateEvents()
+		Services.eventsCheckedAt = stamp
+		if prevSig ~= nil and prevSig ~= Services.activeEventsSig then
+			wipe(Services.worldCache)
+			wipe(Services.minimapCache)
+			wipe(Services.mapEntriesWorld.entries)
+			wipe(Services.mapEntriesMinimap.entries)
+		end
+	end
+
+	return Services.activeEvents, Services.activeEventsSig
+end
+
+function Services.GetEventsSignature()
+	local _, sig = Services.GetActiveEvents()
+
+	return sig or ""
+end
+
+function Services.IsEventActive(eventKey)
+	if eventKey == nil then return true end
+	local active = Services.GetActiveEvents()
+	if type(eventKey) == "number" then return active.month == 0 or active.month == eventKey end
+	if Services.holidays[eventKey] == nil then return true end
+
+	return active[eventKey] == true
+end
+
+function Services.RequestCalendar()
+	if Services.calendarRequested then return end
+	if C_Calendar == nil or C_Calendar.OpenCalendar == nil then return end
+	if CalendarFrame ~= nil and CalendarFrame.IsShown ~= nil then
+		local ok, shown = pcall(CalendarFrame.IsShown, CalendarFrame)
+		if not ok or not Services.CanRead(shown) or shown then return end
+	end
+
+	Services.calendarRequested = true
+	pcall(C_Calendar.OpenCalendar)
+end
+
+function Services.RefreshEvents(calendarReady)
+	if calendarReady then Services.calendarReady = true end
+	local prevSig = Services.activeEventsSig
+	Services.activeEvents, Services.activeEventsSig = Services.EvaluateEvents()
+	Services.eventsCheckedAt = GetTime ~= nil and GetTime() or 0
+	if prevSig ~= nil and prevSig ~= Services.activeEventsSig then WildMaps:RefreshNpcServices() end
+end
+
+function Services.BuildRowEntry(mapID, row, activeMask1, activeMask2, playerFaction, playerClass, allClasses)
+	local eventKey = row[9]
+	if eventKey ~= nil and not Services.IsEventActive(eventKey) then return nil end
 	local faction = row[5]
 	if faction ~= nil and faction ~= playerFaction then return nil end
 	local rowMask = row[6] or 0
-	local matched = BitAnd(rowMask, activeMask)
-	if matched == 0 then return nil end
-	if HasBit(matched, 1024) and not allClasses and playerClass ~= nil and row[7] ~= nil and row[7] ~= playerClass then matched = matched - 1024 end
-	if matched == 0 then return nil end
-	local primary = Services.FindPrimaryLeaf(matched)
+	local rowVendorMask = row[8] or 0
+	local matched1 = BitAnd(rowMask, activeMask1)
+	local matched2 = BitAnd(rowVendorMask, activeMask2)
+	if matched1 == 0 and matched2 == 0 then return nil end
+	if HasBit(matched1, 1024) and not allClasses and playerClass ~= nil and row[7] ~= nil and row[7] ~= playerClass then matched1 = matched1 - 1024 end
+	if matched1 == 0 and matched2 == 0 then return nil end
+	local primary = Services.FindPrimaryLeaf(matched1, matched2)
 	if primary == nil then return nil end
 	local icon, ringed = Services.ResolveIcon(primary)
 	local packed = row[4] or 0
 	local x = math.floor(packed / 1000) / 1000
 	local y = (packed % 1000) / 1000
 	local npcID = row[1] or 0
-	local isMailbox = npcID == 0 and HasBit(matched, 32)
-	local name = isMailbox and WildMaps:Trans("LID_NPCSERVICE_MAILBOX") or row[2] or WildMaps:Trans(primary.label)
+	local isObject = npcID == 0
+	local isMailbox = isObject and HasBit(matched1, 32)
+	local name = isObject and WildMaps:Trans(primary.label) or row[2] or WildMaps:Trans(primary.label)
 
 	return {
 		kind = "npcservice",
 		npcID = npcID,
+		isObject = isObject,
 		isMailbox = isMailbox,
 		name = name,
 		subName = row[3],
@@ -605,8 +1299,11 @@ function Services.BuildRowEntry(mapID, row, activeMask, playerFaction, playerCla
 		pinMapID = mapID,
 		faction = faction,
 		mask = rowMask,
-		matchedMask = matched,
+		vendorMask = rowVendorMask,
+		matchedMask = matched1,
+		matchedVendorMask = matched2,
 		classFile = row[7],
+		eventKey = eventKey,
 		primary = primary,
 		icon = icon,
 		ringed = ringed,
@@ -615,19 +1312,41 @@ function Services.BuildRowEntry(mapID, row, activeMask, playerFaction, playerCla
 	}
 end
 
-function Services.BuildEntriesForMap(mapID, activeMask, playerFaction, playerClass, allClasses)
+function Services.BuildEntriesForMap(mapID, activeMask1, activeMask2, playerFaction, playerClass, allClasses, minimap)
 	local data = WildMaps.NPCSERVICES
 	if type(data) ~= "table" then return nil end
+	local eventSig = Services.GetEventsSignature()
+	local bucket = minimap and Services.mapEntriesMinimap or Services.mapEntriesWorld
+	if bucket.data ~= data or bucket.mask ~= activeMask1 or bucket.mask2 ~= activeMask2 or bucket.faction ~= playerFaction or bucket.class ~= playerClass or bucket.allClasses ~= allClasses or bucket.eventSig ~= eventSig then
+		wipe(bucket.entries)
+		bucket.data = data
+		bucket.mask = activeMask1
+		bucket.mask2 = activeMask2
+		bucket.faction = playerFaction
+		bucket.class = playerClass
+		bucket.allClasses = allClasses
+		bucket.eventSig = eventSig
+	end
+
+	local cached = bucket.entries[mapID]
+	if cached ~= nil then return cached or nil end
 	local rows = data[mapID]
-	if rows == nil or #rows == 0 then return nil end
+	if rows == nil or #rows == 0 then
+		bucket.entries[mapID] = false
+
+		return nil
+	end
+
 	local list = nil
 	for _, row in ipairs(rows) do
-		local entry = Services.BuildRowEntry(mapID, row, activeMask, playerFaction, playerClass, allClasses)
+		local entry = Services.BuildRowEntry(mapID, row, activeMask1, activeMask2, playerFaction, playerClass, allClasses)
 		if entry ~= nil then
 			list = list or {}
 			tinsert(list, entry)
 		end
 	end
+
+	bucket.entries[mapID] = list or false
 
 	return list
 end
@@ -673,7 +1392,9 @@ function Services.BuildMenuNodes(nodes)
 end
 
 function WildMaps:HasNpcServicesData()
-	return Services.GetAvailableBits() ~= 0
+	local bits1, bits2 = Services.GetAvailableBits()
+
+	return bits1 ~= 0 or bits2 ~= 0
 end
 
 function WildMaps:GetNpcServiceTree()
@@ -688,6 +1409,10 @@ function WildMaps:GetNpcServiceOption(key, default)
 	return Services.GetOption(key, default)
 end
 
+function WildMaps:GetNpcServiceMinimapOption(key, default)
+	return Services.GetMinimapOption(key, default)
+end
+
 function WildMaps:SetNpcServiceOption(key, value)
 	local leaf = Services.byKey[key]
 	if leaf ~= nil then
@@ -697,8 +1422,46 @@ function WildMaps:SetNpcServiceOption(key, value)
 	end
 
 	MAUTTAB = MAUTTAB or {}
+	Services.KeepMinimapState(key, false)
 	WildMaps:SV(MAUTTAB, key, value == true)
 	WildMaps:RefreshNpcServices()
+end
+
+function WildMaps:SetNpcServiceMinimapOption(key, value)
+	MAUTTAB = MAUTTAB or {}
+	local target = value == true
+	local leaf = Services.byKey[key]
+	local mmKey = leaf ~= nil and leaf.minimapKey or (key .. "_MINIMAP")
+	WildMaps:SV(MAUTTAB, mmKey, target)
+	if target and WildMaps:GetConfig(Services.minimapKey, true) ~= true then
+		WildMaps:SV(MAUTTAB, Services.minimapKey, true)
+		if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox(Services.minimapKey, true) end
+	end
+
+	WildMaps:RefreshNpcServices()
+end
+
+function WildMaps:SetNpcServiceBothOptions(key, value)
+	local leaf = Services.byKey[key]
+	if leaf ~= nil then
+		Services.SetNodeBoth(leaf, value)
+
+		return
+	end
+
+	MAUTTAB = MAUTTAB or {}
+	local target = value == true
+	WildMaps:SV(MAUTTAB, key, target)
+	WildMaps:SV(MAUTTAB, key .. "_MINIMAP", target)
+	WildMaps:RefreshNpcServices()
+end
+
+function WildMaps:SetNpcServiceGroupBoth(node, value)
+	Services.SetNodeBoth(node, value)
+end
+
+function WildMaps:SetAllNpcServices(value)
+	Services.SetNodeBoth({children = Services.tree}, value)
 end
 
 function WildMaps:GetNpcServiceMenuNodes()
@@ -709,18 +1472,17 @@ function WildMaps:ResetNpcServiceDefaults()
 	MAUTTAB = MAUTTAB or {}
 	for _, leaf in ipairs(Services.leaves) do
 		MAUTTAB[leaf.key] = nil
-		if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox(leaf.key, leaf.default) end
+		MAUTTAB[leaf.minimapKey] = nil
 	end
 
 	WildMaps:RefreshNpcServices()
+	if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox(Services.pinsKey, WildMaps:GetPinScopeSetting(Services.pinsKey, true, false)) end
 end
 
 function WildMaps:NpcServicesPinsEnabled(minimap, mapID)
 	if not WildMaps:HasNpcServicesData() then return false end
 	if minimap then
 		if WildMaps.IsModuleEnabled ~= nil and not WildMaps:IsModuleEnabled("NPCSERVICES") then return false end
-		if WildMaps.ArePinsHidden ~= nil and WildMaps:ArePinsHidden() then return false end
-		if not WildMaps:GetPinScopeSetting(Services.pinsKey, true, false) then return false end
 
 		return WildMaps:GetConfig(Services.minimapKey, true) == true
 	end
@@ -728,34 +1490,46 @@ function WildMaps:NpcServicesPinsEnabled(minimap, mapID)
 	return WildMaps:IsPinShownOnMap(Services.pinsKey, true, mapID)
 end
 
+function WildMaps:IsNpcServiceEventActive(eventKey)
+	return Services.IsEventActive(eventKey)
+end
+
+function WildMaps:GetNpcServiceEventsSignature()
+	return Services.GetEventsSignature()
+end
+
 function WildMaps:GetNpcServicesWorldState(mapID)
 	if mapID == nil or not WildMaps:NpcServicesPinsEnabled(false, mapID) then return "" end
-	local activeMask = Services.GetActiveMask()
-	if activeMask == 0 then return "" end
+	local activeMask1, activeMask2 = Services.GetActiveMask(false)
+	if activeMask1 == 0 and activeMask2 == 0 then return "" end
 	local faction = Services.GetPlayerFaction() or ""
 	local classFile = Services.GetPlayerClass() or ""
 	local allClasses = WildMaps:GetConfig(Services.allClassesKey, false) and "1" or "0"
 	local oneMap = WildMaps.IsOneMap ~= nil and WildMaps:IsOneMap() and WildMaps.IsZoneDetailArtFull ~= nil and WildMaps:IsZoneDetailArtFull() and "1" or "0"
+	local eventSig = Services.GetEventsSignature()
 
-	return format("%d:%s:%s:%s:%s:%d", activeMask, faction, classFile, allClasses, oneMap, Services.version)
+	return format("%d:%d:%s:%s:%s:%s:%s:%d", activeMask1, activeMask2, faction, classFile, allClasses, oneMap, eventSig, Services.version)
 end
 
 function WildMaps:GetNpcServicesMinimapState()
 	if not WildMaps:NpcServicesPinsEnabled(true) then return "" end
-	local activeMask = Services.GetActiveMask()
-	if activeMask == 0 then return "" end
+	local activeMask1, activeMask2 = Services.GetActiveMask(true)
+	if activeMask1 == 0 and activeMask2 == 0 then return "" end
 	local faction = Services.GetPlayerFaction() or ""
 	local classFile = Services.GetPlayerClass() or ""
 	local allClasses = WildMaps:GetConfig(Services.allClassesKey, false) and "1" or "0"
+	local eventSig = Services.GetEventsSignature()
 
-	return format("%d:%s:%s:%s:%d", activeMask, faction, classFile, allClasses, Services.version)
+	return format("%d:%d:%s:%s:%s:%s:%d", activeMask1, activeMask2, faction, classFile, allClasses, eventSig, Services.version)
 end
 
-function Services.AppendProjectedSource(items, sourceID, space, hostLeft, hostTop, hostW, hostH, activeMask, playerFaction, playerClass, allClasses)
+function Services.AppendProjectedSource(items, sourceID, space, hostLeft, hostTop, hostW, hostH, activeMask1, activeMask2, playerFaction, playerClass, allClasses)
+	local entries = Services.BuildEntriesForMap(sourceID, activeMask1, activeMask2, playerFaction, playerClass, allClasses, false)
+	if entries == nil then return end
 	local left, right, top, bottom = C_Map.GetMapRectOnMap(sourceID, space)
 	if left == nil or right <= left or bottom <= top then return end
 	local w, h = right - left, bottom - top
-	for _, entry in ipairs(Services.BuildEntriesForMap(sourceID, activeMask, playerFaction, playerClass, allClasses) or {}) do
+	for _, entry in ipairs(entries) do
 		local u = left + entry.x * w
 		local v = top + entry.y * h
 		tinsert(items, {
@@ -773,13 +1547,16 @@ function WildMaps:GetNpcServiceWorldItems(mapID)
 	local cacheKey = format("%d:%s", mapID, state)
 	local cached = Services.worldCache[cacheKey]
 	if cached ~= nil then return cached or nil end
-	local activeMask = Services.GetActiveMask()
+	local activeMask1, activeMask2 = Services.GetActiveMask(false)
 	local playerFaction = Services.GetPlayerFaction()
 	local playerClass = Services.GetPlayerClass()
 	local allClasses = WildMaps:GetConfig(Services.allClassesKey, false) == true
 	local items = {}
-	for _, entry in ipairs(Services.BuildEntriesForMap(mapID, activeMask, playerFaction, playerClass, allClasses) or {}) do
-		tinsert(items, {entry = entry, mapID = mapID, x = entry.x, y = entry.y})
+	local direct = Services.BuildEntriesForMap(mapID, activeMask1, activeMask2, playerFaction, playerClass, allClasses, false)
+	if direct ~= nil then
+		for _, entry in ipairs(direct) do
+			tinsert(items, {entry = entry, mapID = mapID, x = entry.x, y = entry.y})
+		end
 	end
 
 	local oneMap = WildMaps.IsOneMap ~= nil and WildMaps:IsOneMap() and WildMaps.IsZoneDetailMap ~= nil and WildMaps:IsZoneDetailMap(mapID) == true and (WildMaps.IsZoneDetailArtFull == nil or WildMaps:IsZoneDetailArtFull())
@@ -790,7 +1567,7 @@ function WildMaps:GetNpcServiceWorldItems(mapID)
 		if hostLeft ~= nil and hostRight > hostLeft and hostBottom > hostTop then
 			local hostW, hostH = hostRight - hostLeft, hostBottom - hostTop
 			for _, sourceID in ipairs(WildMaps:GetZoneDetailSources() or {}) do
-				if sourceID ~= mapID then Services.AppendProjectedSource(items, sourceID, space, hostLeft, hostTop, hostW, hostH, activeMask, playerFaction, playerClass, allClasses) end
+				if sourceID ~= mapID then Services.AppendProjectedSource(items, sourceID, space, hostLeft, hostTop, hostW, hostH, activeMask1, activeMask2, playerFaction, playerClass, allClasses) end
 			end
 		end
 	end
@@ -813,12 +1590,15 @@ function WildMaps:GetNpcServiceMinimapPins(mapID)
 	local cacheKey = format("%d:%s", mapID, state)
 	local cached = Services.minimapCache[cacheKey]
 	if cached ~= nil then return cached or nil end
+	local activeMask1, activeMask2 = Services.GetActiveMask(true)
 	local list = Services.BuildEntriesForMap(
 		mapID,
-		Services.GetActiveMask(),
+		activeMask1,
+		activeMask2,
 		Services.GetPlayerFaction(),
 		Services.GetPlayerClass(),
-		WildMaps:GetConfig(Services.allClassesKey, false) == true
+		WildMaps:GetConfig(Services.allClassesKey, false) == true,
+		true
 	)
 	if list == nil or #list == 0 then
 		Services.minimapCache[cacheKey] = false
@@ -832,14 +1612,24 @@ function WildMaps:GetNpcServiceMinimapPins(mapID)
 end
 
 function WildMaps:AddNpcServiceTooltip(entry, mapID)
-	local title = entry.isMailbox and WildMaps:Trans("LID_NPCSERVICE_MAILBOX") or Services.GetCreatureName(entry.npcID, entry.name)
+	local isObject = entry.isObject == true or entry.isMailbox == true
+	local title = isObject and (entry.primary ~= nil and WildMaps:Trans(entry.primary.label) or entry.name) or Services.GetCreatureName(entry.npcID, entry.name)
 	GameTooltip:AddLine(title or "", 1, 1, 1)
-	if not entry.isMailbox then
-		local roles = {}
+	local roles = {}
+	local vendorMask = entry.vendorMask or 0
+	if isObject then
 		for _, leaf in ipairs(Services.byPriority) do
-			if HasBit(entry.mask, leaf.bit) then
+			if HasBit(leaf.maskSlot == 2 and vendorMask or entry.mask, leaf.bit) then tinsert(roles, WildMaps:Trans(leaf.label)) end
+		end
+
+		if #roles > 1 then GameTooltip:AddLine(table.concat(roles, ", "), 1, 0.82, 0, true) end
+	else
+		local hasSpecificVendor = BitAnd(vendorMask, 127) ~= 0 or HasBit(entry.mask, 2) or HasBit(entry.mask, 4)
+		for _, leaf in ipairs(Services.byPriority) do
+			local hasRole = HasBit(leaf.maskSlot == 2 and vendorMask or entry.mask, leaf.bit)
+			if hasRole and not (hasSpecificVendor and leaf.maskSlot == 1 and leaf.bit == 1) then
 				local label = WildMaps:Trans(leaf.label)
-				if leaf.bit == 1024 and entry.classFile ~= nil and LOCALIZED_CLASS_NAMES_MALE ~= nil and LOCALIZED_CLASS_NAMES_MALE[entry.classFile] ~= nil then
+				if leaf.maskSlot == 1 and leaf.bit == 1024 and entry.classFile ~= nil and LOCALIZED_CLASS_NAMES_MALE ~= nil and LOCALIZED_CLASS_NAMES_MALE[entry.classFile] ~= nil then
 					label = label .. " (" .. LOCALIZED_CLASS_NAMES_MALE[entry.classFile] .. ")"
 				end
 				tinsert(roles, label)
@@ -860,8 +1650,25 @@ function WildMaps:RefreshNpcServices()
 	Services.version = Services.version + 1
 	wipe(Services.worldCache)
 	wipe(Services.minimapCache)
+	wipe(Services.mapEntriesWorld.entries)
+	wipe(Services.mapEntriesMinimap.entries)
 	if WildMaps.RefreshPins ~= nil then WildMaps:RefreshPins() end
 	if WildMaps.RefreshPinToggleIcons ~= nil then WildMaps:RefreshPinToggleIcons() end
 end
 
+function Services.OnEvent(_, event)
+	if not WildMaps:HasNpcServicesData() then return end
+	if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
+		Services.RequestCalendar()
+		Services.RefreshEvents(false)
+	elseif event == "CALENDAR_UPDATE_EVENT_LIST" then
+		Services.RefreshEvents(true)
+	end
+end
+
+Services.eventFrame = CreateFrame("Frame")
+Services.eventFrame:RegisterEvent("PLAYER_LOGIN")
+Services.eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+pcall(Services.eventFrame.RegisterEvent, Services.eventFrame, "CALENDAR_UPDATE_EVENT_LIST")
+Services.eventFrame:SetScript("OnEvent", WildMaps.ProfileEvent("npcservices OnEvent", Services.OnEvent))
 WildMaps.ProfileTable("NpcServices", Services)

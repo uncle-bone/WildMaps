@@ -1,734 +1,1111 @@
 local _, WildMaps = ...
-if WildMaps == nil then return end
+local map = WorldMapFrame
+if map == nil or map.ScrollContainer == nil then return end
 
-local MS = {}
-WildMaps.MapSearch = MS
+local BAR_WIDTH = 196
+local BAR_HEIGHT = 24
+local BTN_SIZE = 26
+local DROP_WIDTH = 304
+local FILTER_H = 24
+local ROW_H = 26
+local VISIBLE_ROWS = 10
+local MAX_RESULTS = 30
+local DEBOUNCE_SEC = 0.12
+local INDEX_BUDGET_MS = 3
+local SEARCH_ICON = "Interface\\Common\\UI-Searchbox-Icon"
 
-local MAX_RESULTS = 10
-local ROW_HEIGHT = 22
-local SEARCH_WIDTH = 240
-local INDEX_RETRY = 5
-local KIND_ORDER = {
-	["zone"] = 1,
-	["dungeon"] = 2,
-	["flight"] = 3,
-	["npc"] = 4,
-	["marker"] = 5,
-	["giver"] = 6,
+local FILTER_DEFS = {
+	{id = "all", label = "LID_SEARCH_ALL"},
+	{id = "place", label = "LID_SEARCH_PLACES"},
+	{id = "dungeon", label = "LID_SEARCH_DUNGEONS"},
+	{id = "npc", label = "LID_SEARCH_NPCS"},
+	{id = "quest", label = "LID_SEARCH_QUESTS"},
 }
 
-local frame, box, dropdown, rows
-local results, totalResults, selectedIndex
-local index, indexTime, indexBuilding
-local indexVersion = 0
+local Search = {
+	ready = false,
+	activeFilter = "all",
+	query = "",
+	results = {},
+	scrollOffset = 0,
+	selectedIdx = 1,
+	expanded = false,
+	index = nil,
+	indexKey = nil,
+	indexing = false,
+	indexState = nil,
+	debounceTimer = nil,
+	zoneNames = {},
+	rowPool = {},
+	filterBtns = {},
+}
 
-local function Translate(key, fallback)
-	local text = WildMaps.Trans ~= nil and WildMaps:Trans(key) or nil
-	if type(text) == "string" and text ~= "" and text ~= key then return text end
-	return fallback or key
+WildMaps.MapSearch = Search
+
+local function SetSolidColor(tex, r, g, b, a)
+	if tex == nil then return end
+	if tex.SetColorTexture ~= nil then
+		tex:SetColorTexture(r, g, b, a)
+	else
+		tex:SetTexture(r, g, b, a)
+	end
 end
 
-local function Enabled()
-	if WildMaps.GetConfig == nil then return true end
-	return WildMaps:GetConfig("MAPSEARCH", true) ~= false
+local function AddBorder(frame, r, g, b, a)
+	local edges = {}
+	edges.top = frame:CreateTexture(nil, "OVERLAY")
+	edges.top:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+	edges.top:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+	edges.top:SetHeight(1)
+	edges.bottom = frame:CreateTexture(nil, "OVERLAY")
+	edges.bottom:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+	edges.bottom:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+	edges.bottom:SetHeight(1)
+	edges.left = frame:CreateTexture(nil, "OVERLAY")
+	edges.left:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -1)
+	edges.left:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 1)
+	edges.left:SetWidth(1)
+	edges.right = frame:CreateTexture(nil, "OVERLAY")
+	edges.right:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -1)
+	edges.right:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 1)
+	edges.right:SetWidth(1)
+	function edges:SetColor(cr, cg, cb, ca)
+		SetSolidColor(self.top, cr, cg, cb, ca)
+		SetSolidColor(self.bottom, cr, cg, cb, ca)
+		SetSolidColor(self.left, cr, cg, cb, ca)
+		SetSolidColor(self.right, cr, cg, cb, ca)
+	end
+
+	edges:SetColor(r, g, b, a)
+
+	return edges
 end
 
-local function IsSecretValue(value)
-	if WildMaps.IsSecret == nil then return false end
-	local ok, secret = pcall(WildMaps.IsSecret, WildMaps, value)
-	return ok and secret == true
+local function ApplyRowIcon(tex, spec)
+	if tex == nil then return end
+	if type(spec) == "table" then
+		if spec.atlas ~= nil and C_Texture ~= nil and C_Texture.GetAtlasInfo ~= nil and C_Texture.GetAtlasInfo(spec.atlas) ~= nil and tex.SetAtlas ~= nil then
+			tex:SetAtlas(spec.atlas, false)
+
+			return
+		end
+
+		spec = spec.fallback or spec.file
+	end
+
+	if type(spec) == "string" and spec ~= "" then
+		tex:SetTexture(spec)
+		if string.find(string.lower(spec), "interface\\icons\\", 1, true) ~= nil then
+			tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		else
+			tex:SetTexCoord(0, 1, 0, 1)
+		end
+	else
+		tex:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+		tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	end
 end
 
-local function ValidNumber(value)
-	if type(value) ~= "number" or value ~= value then return false end
-	if IsSecretValue(value) then return false end
-	return true
-end
+local function GetPlayerFactionCode()
+	if UnitFactionGroup == nil then return nil end
+	local faction = UnitFactionGroup("player")
+	if issecretvalue ~= nil and issecretvalue(faction) then return nil end
+	if faction == "Alliance" then return "A" end
+	if faction == "Horde" then return "H" end
 
-local function Lower(value)
-	if type(value) ~= "string" then return "" end
-	return string.lower(value)
-end
-
-local function Trim(value)
-	if type(value) ~= "string" then return "" end
-	value = string.gsub(value, "^%s+", "")
-	value = string.gsub(value, "%s+$", "")
-	return value
-end
-
-local function GetMapInfo(mapID)
-	if C_Map == nil or C_Map.GetMapInfo == nil or not ValidNumber(mapID) then return nil end
-	local ok, info = pcall(C_Map.GetMapInfo, mapID)
-	if ok and type(info) == "table" then return info end
 	return nil
 end
 
-local function GetMapName(mapID)
-	local info = GetMapInfo(mapID)
-	local name = info ~= nil and info.name or nil
-	if type(name) == "string" and name ~= "" then
-		if WildMaps.TransName ~= nil then name = WildMaps:TransName(name) end
-		return name, info
+local function GetZoneName(mapID)
+	if mapID == nil then return "" end
+	local cached = Search.zoneNames[mapID]
+	if cached ~= nil then return cached end
+	local name = ""
+	if C_Map ~= nil and C_Map.GetMapInfo ~= nil then
+		local info = C_Map.GetMapInfo(mapID)
+		if type(info) == "table" and type(info.name) == "string" then name = info.name end
 	end
-	return nil, info
+
+	Search.zoneNames[mapID] = name
+
+	return name
 end
 
-local function IsInstanceMapShown()
-	return WildMaps.IsInstanceMapShown ~= nil and WildMaps:IsInstanceMapShown() == true
+local function GetCurrentMapID()
+	if map ~= nil and map.GetMapID ~= nil then return map:GetMapID() end
+
+	return nil
 end
 
-local function ShouldShow()
-	if WorldMapFrame == nil or WorldMapFrame.IsShown == nil or not WorldMapFrame:IsShown() then return false end
-	if not Enabled() then return false end
-	if IsInstanceMapShown() then return false end
+local function GetIndexKey()
+	local fac = GetPlayerFactionCode() or "N"
+	local loc = GetLocale ~= nil and GetLocale() or "enUS"
+	local evSig = WildMaps.GetNpcServiceEventsSignature ~= nil and WildMaps:GetNpcServiceEventsSignature() or ""
+
+	return fac .. ":" .. loc .. ":" .. evSig
+end
+
+local function AddItem(list, cat, name, sub, mapID, x, y, icon, extraHay, priority)
+	if type(name) ~= "string" or name == "" or mapID == nil then return end
+	local zoneName = GetZoneName(mapID)
+	local nameLow = string.lower(name)
+	local hay = nameLow
+	if sub ~= nil and sub ~= "" then hay = hay .. " " .. string.lower(sub) end
+	if extraHay ~= nil and extraHay ~= "" then hay = hay .. " " .. string.lower(extraHay) end
+	if zoneName ~= "" then hay = hay .. " " .. string.lower(zoneName) end
+	tinsert(list, {
+		cat = cat,
+		name = name,
+		nameLow = nameLow,
+		sub = sub,
+		mapID = mapID,
+		zoneName = zoneName,
+		x = x,
+		y = y,
+		icon = icon,
+		hay = hay,
+		priority = priority or 5,
+	})
+end
+
+local function BuildNpcRoleSummary(row)
+	local services = WildMaps.NpcServices
+	if services == nil or services.byPriority == nil then return nil, nil end
+	local mask = row[6] or 0
+	local vmask = row[8] or 0
+	local hasSpec = (vmask % 128) ~= 0 or (mask % 4 >= 2) or (math.floor(mask / 4) % 2 == 1)
+	local roles = {}
+	local primaryIcon = nil
+	for _, leaf in ipairs(services.byPriority) do
+		local m = leaf.maskSlot == 2 and vmask or mask
+		local has = m ~= 0 and (math.floor(m / leaf.bit) % 2 == 1)
+		if has then
+			if primaryIcon == nil then
+				primaryIcon = leaf.atlas ~= nil and {atlas = leaf.atlas[1], fallback = leaf.file} or leaf.file
+			end
+
+			if not (hasSpec and leaf.maskSlot == 1 and leaf.bit == 1) then
+				tinsert(roles, WildMaps:Trans(leaf.label))
+			end
+		end
+	end
+
+	return #roles > 0 and table.concat(roles, ", ") or nil, primaryIcon
+end
+
+local function StageZones(st)
+	if C_Map == nil or C_Map.GetMapChildrenInfo == nil or Enum == nil or Enum.UIMapType == nil then return true end
+	local seen = {}
+	local queue = {946, 947}
+	local curMap = GetCurrentMapID()
+	if curMap ~= nil then tinsert(queue, curMap) end
+	local qi = 1
+	while qi <= #queue do
+		local mid = queue[qi]
+		qi = qi + 1
+		if not seen[mid] then
+			seen[mid] = true
+			local info = C_Map.GetMapInfo ~= nil and C_Map.GetMapInfo(mid) or nil
+			if type(info) == "table" and type(info.name) == "string" and info.name ~= "" then
+				Search.zoneNames[mid] = info.name
+				local mt = info.mapType
+				if mt == Enum.UIMapType.Zone or mt == Enum.UIMapType.Continent or mt == Enum.UIMapType.Micro then
+					local sub = mt == Enum.UIMapType.Continent and WildMaps:Trans("LID_SEARCH_CONTINENT") or WildMaps:Trans("LID_SEARCH_ZONE")
+					AddItem(st.items, "place", info.name, sub, mid, nil, nil, "Interface\\Icons\\INV_Misc_Map_01", nil, 1)
+				end
+			end
+
+			local children = C_Map.GetMapChildrenInfo(mid)
+			if type(children) == "table" then
+				for _, child in ipairs(children) do
+					if type(child) == "table" and child.mapID ~= nil and not seen[child.mapID] and child.mapType ~= Enum.UIMapType.Dungeon and child.mapType ~= Enum.UIMapType.Orphan then
+						tinsert(queue, child.mapID)
+					end
+				end
+			end
+		end
+	end
+
 	return true
 end
 
-local function HideDropdown()
-	if dropdown ~= nil and dropdown:IsShown() then dropdown:Hide() end
-	selectedIndex = 0
-end
-
-local function UpdateHighlight()
-	if rows == nil then return end
-	for i = 1, MAX_RESULTS do
-		local row = rows[i]
-		if row ~= nil then row.sel:SetShown(i == selectedIndex) end
-	end
-end
-
-local function GetAnchorContainer()
-	if WorldMapFrame == nil then return nil end
-	if WorldMapFrame.GetCanvasContainer ~= nil then
-		local ok, container = pcall(WorldMapFrame.GetCanvasContainer, WorldMapFrame)
-		if ok and container ~= nil then return container end
-	end
-	if WorldMapFrame.ScrollContainer ~= nil then return WorldMapFrame.ScrollContainer end
-	return WorldMapFrame
-end
-
-local function Layout()
-	if frame == nil then return end
-	local container = GetAnchorContainer()
-	if container == nil then return end
-	if frame.anchor ~= container then
-		frame.anchor = container
-		frame:ClearAllPoints()
-		frame:SetPoint("TOPLEFT", container, "TOPLEFT", 150, -8)
-	end
-	local level = (container:GetFrameLevel() or 1) + 1200
-	if frame:GetFrameLevel() ~= level then frame:SetFrameLevel(level) end
-	if dropdown ~= nil then dropdown:SetFrameLevel(level + 2) end
-end
-
-local function RefreshVisibility()
-	if not Enabled() or WorldMapFrame == nil or not ShouldShow() then
-		if frame ~= nil and frame:IsShown() then frame:Hide() end
-		HideDropdown()
-		return
-	end
-	if frame == nil then return end
-	Layout()
-	if not frame:IsShown() then frame:Show() end
-end
-
-local function CollectZoneMaps()
-	local seen, list = {}, {}
-	local function Add(mapID)
-		if not ValidNumber(mapID) then return end
-		mapID = math.floor(mapID)
-		if seen[mapID] then return end
-		seen[mapID] = true
-		local name, info = GetMapName(mapID)
-		if name ~= nil then
-			list[#list + 1] = {mapID = mapID, name = name, mapType = info ~= nil and info.mapType or nil}
-		end
-	end
-	local function AddTree(rootID)
-		Add(rootID)
-		if C_Map ~= nil and C_Map.GetMapChildrenInfo ~= nil then
-			local ok, children = pcall(C_Map.GetMapChildrenInfo, rootID, nil, true)
-			if ok and type(children) == "table" then
-				for _, child in ipairs(children) do
-					if type(child) == "table" and child.mapID ~= nil then Add(child.mapID) end
-				end
-			end
-		end
-	end
-	AddTree(947)
-	if C_Map ~= nil and C_Map.GetMapInfo ~= nil then
-		for _, rootID in ipairs({1945, 2521}) do
-			local ok, info = pcall(C_Map.GetMapInfo, rootID)
-			if ok and info ~= nil then AddTree(rootID) end
-		end
-	end
-	if type(WildMaps.NPCSERVICES) == "table" then
-		for mapID in pairs(WildMaps.NPCSERVICES) do Add(mapID) end
-	end
-	if type(WildMaps.QUESTGIVERS) == "table" then
-		for mapID in pairs(WildMaps.QUESTGIVERS) do Add(mapID) end
-	end
-	return list, seen
-end
-
-local function BuildStaticIndex()
-	local entries, seen = {}, {}
-	local function AddEntry(kind, mapID, x, y, name, subtitle, keywords, extra)
-		if type(name) ~= "string" or name == "" or subtitle == nil then return end
-		local key = kind .. ":" .. tostring(mapID) .. ":" .. Lower(name) .. ":" .. tostring(subtitle)
-		if seen[key] then return end
-		seen[key] = true
-		entries[#entries + 1] = {
-			kind = kind,
-			mapID = mapID,
-			x = x,
-			y = y,
-			name = name,
-			subtitle = subtitle,
-			searchName = Lower(name),
-			searchText = Lower(name .. "|" .. (keywords or "")),
-			extra = extra,
-		}
-	end
-
-	local zones, zoneSeen = CollectZoneMaps()
-	local zoneEnum = Enum ~= nil and Enum.UIMapType or nil
-	for _, zone in ipairs(zones) do
-		local labelKey, labelFallback = "LID_MAPSEARCHZONE", "Zone"
-		if zone.mapType == nil or zoneEnum == nil or zone.mapType ~= zoneEnum.Zone then
-			labelKey, labelFallback = "LID_MAPSEARCHAREA", "Area"
-		end
-		AddEntry("zone", zone.mapID, nil, nil, zone.name, Translate(labelKey, labelFallback), nil)
-	end
-
-	local flightsFound = false
-	if type(WildMaps.BuildPinList) == "function" then
-		for _, zone in ipairs(zones) do
-			local ok, list = pcall(WildMaps.BuildPinList, zone.mapID, false, true, true, false, false, false, false, true, false, false, false, false, false, false)
-			if ok and type(list) == "table" then
-				for _, entry in ipairs(list) do
-					if type(entry) == "table" and ValidNumber(entry.x) and ValidNumber(entry.y) and entry.x >= 0 and entry.x <= 1 and entry.y >= 0 and entry.y <= 1 then
-						if entry.kind == "dungeon" then
-							local name = entry.name
-							if type(name) == "string" and name ~= "" then
-								local subtitle = Translate("LID_DUNGEONENTRANCE", "Dungeon entrance")
-								if entry.entrance == "raid" then
-									subtitle = Translate("LID_RAIDENTRANCE", "Raid entrance")
-								elseif entry.entrance == "both" then
-									subtitle = Translate("LID_DUNGEONRAIDENTRANCE", "Dungeon & raid entrance")
-								elseif entry.entrance == "path" then
-									subtitle = Translate("LID_DUNGEONPATH", "Path to dungeon")
-								end
-								local keywords = (type(entry.contains) == "table" and table.concat(entry.contains, "|") or nil)
-								AddEntry("dungeon", zone.mapID, entry.x, entry.y, name, subtitle, keywords)
-							end
-						elseif entry.kind == "flight" then
-							flightsFound = true
-							if type(entry.name) == "string" and entry.name ~= "" then AddEntry("flight", zone.mapID, entry.x, entry.y, entry.name, Translate("LID_FLIGHTPOINT", "Flight point"), nil) end
-						end
-					end
+local function StageTownsAndDistricts(st)
+	local fac = st.faction
+	local towns = WildMaps.GetTownData ~= nil and WildMaps:GetTownData() or nil
+	if type(towns) == "table" then
+		for mapID, rows in pairs(towns) do
+			for _, row in ipairs(rows) do
+				local side = row[3]
+				if side == nil or side == "N" or fac == nil or side == fac then
+					local areaID = row[6]
+					local name = (areaID ~= nil and C_Map ~= nil and C_Map.GetAreaInfo ~= nil and C_Map.GetAreaInfo(areaID)) or row[5]
+					local isCap = row[4] == "c"
+					local icon = isCap and "Interface\\Icons\\INV_BannerPVP_02" or "Interface\\Icons\\Spell_Arcane_TeleportStormWind"
+					local sub = isCap and WildMaps:Trans("LID_CAPITALPOIS") or WildMaps:Trans("LID_TOWNPOIS")
+					AddItem(st.items, "place", name, sub, mapID, row[1], row[2], icon, row[5], isCap and 1 or 2)
 				end
 			end
 		end
 	end
 
-	local services = type(WildMaps.NPCSERVICES) == "table" and WildMaps.NPCSERVICES or nil
-	if services ~= nil then
-		local myFaction = nil
-		if UnitFactionGroup ~= nil then
-			local ok, _, english = pcall(UnitFactionGroup, "player")
-			if ok then
-				if english == "Alliance" then
-					myFaction = "A"
-				elseif english == "Horde" then
-					myFaction = "H"
-				end
-			end
-		end
-		for mapID, mapRows in pairs(services) do
-			if type(mapRows) == "table" and (zoneSeen[mapID] or GetMapName(mapID) ~= nil) then
-				for _, row in ipairs(mapRows) do
-					if type(row) == "table" then
-						local packed = row[4]
-						local rowFaction = row[5]
-						local factionOk = rowFaction == nil or rowFaction == "" or myFaction == nil or rowFaction == myFaction
-						if factionOk and ValidNumber(packed) then
-							local x = math.floor(packed / 1000) / 1000
-							local y = (packed % 1000) / 1000
-							if x >= 0 and x <= 1 and y >= 0 and y <= 1 then
-								local name = row[2]
-								local subName = row[3]
-								local subtitle = type(subName) == "string" and subName ~= "" and subName or Translate("LID_NPCSERVICES", "NPC Services")
-								if type(name) ~= "string" or name == "" then name = subtitle end
-								AddEntry("npc", mapID, x, y, name, subtitle, nil)
-							end
-						end
-					end
+	local cl = WildMaps.CityLabels
+	if type(cl) == "table" and type(cl.data) == "table" then
+		for mapID, entries in pairs(cl.data) do
+			for _, d in ipairs(entries) do
+				local name = (d.areaID ~= nil and C_Map ~= nil and C_Map.GetAreaInfo ~= nil and C_Map.GetAreaInfo(d.areaID)) or d.name
+				if type(name) == "string" and name ~= "" then
+					AddItem(st.items, "place", name, WildMaps:Trans("LID_SEARCH_DISTRICT"), mapID, d.x, d.y, "Interface\\Icons\\INV_Misc_Map_01", d.name, 2)
 				end
 			end
 		end
 	end
 
-	local givers = type(WildMaps.QUESTGIVERS) == "table" and WildMaps.QUESTGIVERS or nil
-	local questInfo = type(WildMaps.QUESTINFO) == "table" and WildMaps.QUESTINFO or nil
-	if givers ~= nil then
-		local function AddQuestTitles(titles, list)
-			if type(list) ~= "table" then return end
-			for _, questID in ipairs(list) do
-				local quest = questInfo ~= nil and questInfo[questID] or nil
-				local title = type(quest) == "table" and quest[3] or nil
-				if type(title) == "string" and title ~= "" then
-					if WildMaps.TransName ~= nil then title = WildMaps:TransName(title) end
-					titles[#titles + 1] = title
+	return true
+end
+
+local function StageDungeons(st)
+	local dungeons = WildMaps.GetDungeonEntries ~= nil and WildMaps:GetDungeonEntries() or nil
+	if type(dungeons) ~= "table" then return true end
+	for mapID, list in pairs(dungeons) do
+		for _, entry in ipairs(list) do
+			local rawName = entry.name
+			if type(rawName) == "string" and rawName ~= "" then
+				local locName = WildMaps.GetLocalizedName ~= nil and WildMaps:GetLocalizedName(rawName) or rawName
+				local isRaid = entry.raid == true
+				local tag = isRaid and WildMaps:Trans("LID_QUESTRAID") or WildMaps:Trans("LID_QUESTDUNGEON")
+				local sub = tag
+				if entry.minLevel ~= nil and entry.maxLevel ~= nil then
+					sub = format("%s (%d-%d)", tag, entry.minLevel, entry.maxLevel)
 				end
+
+				local icon = isRaid and {atlas = "Raid", fallback = "Interface\\Icons\\INV_Misc_Head_Dragon_01"} or {atlas = "Dungeon", fallback = "Interface\\Icons\\INV_Misc_Bone_Skull_02"}
+				AddItem(st.items, "dungeon", locName, sub, mapID, entry.x, entry.y, icon, rawName, 2)
 			end
 		end
-		for mapID, list in pairs(givers) do
-			if type(list) == "table" and (zoneSeen[mapID] or GetMapName(mapID) ~= nil) then
-				for _, giver in ipairs(list) do
-					local giverName = type(giver) == "table" and giver[1] or nil
-					local coords = type(giver) == "table" and giver[2] or nil
-					if type(giverName) == "string" and giverName ~= "" and type(coords) == "table" and #coords > 0 and ValidNumber(coords[1]) then
-						local packed = coords[1]
+	end
+
+	return true
+end
+
+local function StageNpcServices(st, deadline)
+	local data = WildMaps.NPCSERVICES
+	if type(data) ~= "table" then return true end
+	if st.npcMaps == nil then
+		st.npcMaps = {}
+		for mapID in pairs(data) do
+			tinsert(st.npcMaps, mapID)
+		end
+
+		st.npcMapIdx = 1
+		st.npcRowIdx = 1
+		st.npcSeen = {}
+	end
+
+	local fac = st.faction
+	local processed = 0
+	while st.npcMapIdx <= #st.npcMaps do
+		local mapID = st.npcMaps[st.npcMapIdx]
+		local rows = data[mapID]
+		while rows ~= nil and st.npcRowIdx <= #rows do
+			local row = rows[st.npcRowIdx]
+			st.npcRowIdx = st.npcRowIdx + 1
+			processed = processed + 1
+			local faction = row[5]
+			local npcID = row[1] or 0
+			local eventKey = row[9]
+			if npcID > 0 and (faction == nil or fac == nil or faction == fac) and (eventKey == nil or WildMaps.IsNpcServiceEventActive == nil or WildMaps:IsNpcServiceEventActive(eventKey)) then
+				local dedupe = mapID .. ":" .. npcID
+				if not st.npcSeen[dedupe] then
+					st.npcSeen[dedupe] = true
+					local name = row[2]
+					if type(name) == "string" and name ~= "" then
+						local roles, icon = BuildNpcRoleSummary(row)
+						local packed = row[4] or 0
 						local x = math.floor(packed / 1000) / 1000
 						local y = (packed % 1000) / 1000
-						if x >= 0 and x <= 1 and y >= 0 and y <= 1 then
-							local name = giverName
-							if WildMaps.TransName ~= nil then name = WildMaps:TransName(name) end
-							local titles = {}
-							AddQuestTitles(titles, giver[3])
-							AddQuestTitles(titles, giver[5])
-							local hasStart = type(giver[3]) == "table" and #giver[3] > 0
-							local hasTurnIn = type(giver[5]) == "table" and #giver[5] > 0
-							local subtitle = Translate("LID_MAPSEARCHQUESTGIVER", "Quest giver")
-							if hasTurnIn and not hasStart then subtitle = Translate("LID_MAPSEARCHQUESTTURNIN", "Quest turn-in") end
-							local keywords = #titles > 0 and table.concat(titles, "|") or nil
-							AddEntry("giver", mapID, x, y, name, subtitle, keywords)
-						end
+						local sub = roles or row[3]
+						AddItem(st.items, "npc", name, sub, mapID, x, y, icon or "Interface\\GossipFrame\\VendorGossipIcon", row[3], 3)
 					end
 				end
 			end
+
+			if processed >= 80 then
+				processed = 0
+				if debugprofilestop ~= nil and debugprofilestop() >= deadline then return false end
+			end
 		end
+
+		st.npcMapIdx = st.npcMapIdx + 1
+		st.npcRowIdx = 1
 	end
 
-	local flightsReady = flightsFound or C_TaxiMap == nil or C_TaxiMap.GetTaxiNodesForMap == nil or type(WildMaps.BuildPinList) ~= "function"
-	return {entries = entries, flightsReady = flightsReady}
+	return true
 end
 
-local function EnsureIndex()
-	local now = GetTime ~= nil and GetTime() or 0
-	local retry = index ~= nil and index.flightsReady ~= true and (index.retries or 0) < 3 and now - (indexTime or 0) >= INDEX_RETRY
-	if index == nil or retry then
-		if indexBuilding then return end
-		indexBuilding = true
-		local ok, built = pcall(BuildStaticIndex)
-		indexBuilding = false
-		if ok and type(built) == "table" then
-			built.retries = index ~= nil and (index.retries or 0) + 1 or 0
-			index = built
-			indexTime = now
-			indexVersion = indexVersion + 1
-		elseif index == nil then
-			index = {entries = {}, flightsReady = true}
-			indexTime = now
-		end
-	end
-end
-
-local function GetMarkerEntries()
-	local list = {}
-	local CM = WildMaps.CustomMarkers
-	if CM ~= nil and type(CM.GetList) == "function" then
-		local ok, markers = pcall(CM.GetList)
-		if ok and type(markers) == "table" then
-			for _, marker in ipairs(markers) do
-				if type(marker) == "table" and ValidNumber(marker.mapID) then
-					local name = marker.name
-					if type(name) ~= "string" or name == "" then name = Translate("LID_CUSTOMMARKERDEFAULTNAME", "Marker") end
-					local x, y = marker.x, marker.y
-					if not ValidNumber(x) or x < 0 or x > 1 then x = nil end
-					if not ValidNumber(y) or y < 0 or y > 1 then y = nil end
-					list[#list + 1] = {
-						kind = "marker",
-						mapID = marker.mapID,
-						x = x,
-						y = y,
-						name = name,
-						subtitle = Translate("LID_MAPSEARCHMARKER", "Custom marker"),
-						marker = marker,
-						searchName = Lower(name),
-						searchText = Lower(name),
-					}
+local function IndexQuestGiver(st, mapID, giver, playerSide, isCompleted, getTitle, info)
+	local side = giver[4]
+	local starts = giver[3]
+	if type(starts) ~= "table" or #starts == 0 then return end
+	if side ~= nil and playerSide ~= nil and side ~= playerSide then return end
+	local spot = type(giver[2]) == "table" and giver[2][1] or nil
+	local x = spot ~= nil and math.floor(spot / 1000) / 1000 or nil
+	local y = spot ~= nil and (spot % 1000) / 1000 or nil
+	local giverName = type(giver[1]) == "string" and giver[1] or ""
+	for _, qid in ipairs(starts) do
+		local q = not st.qSeen[qid] and info[qid] or nil
+		if type(q) == "table" then
+			local qSide = q[4]
+			local sideOk = qSide == nil or playerSide == nil or qSide == playerSide
+			local done = isCompleted ~= nil and isCompleted(qid) == true
+			if sideOk and not done then
+				st.qSeen[qid] = true
+				local title = (getTitle ~= nil and getTitle(qid)) or q[3]
+				if type(title) == "string" and title ~= "" then
+					local lvl = tonumber(q[1])
+					local label = lvl ~= nil and lvl > 0 and format("[%d] %s", lvl, title) or title
+					local sub = giverName ~= "" and giverName or WildMaps:Trans("LID_SEARCH_QUESTS")
+					AddItem(st.items, "quest", label, sub, mapID, x, y, "Interface\\GossipFrame\\AvailableQuestIcon", tostring(qid) .. " " .. title, 4)
 				end
 			end
 		end
 	end
-	return list
 end
 
-local function Consider(list, entry, query)
-	local score = nil
-	local searchName = entry.searchName or ""
-	if searchName == query then
-		score = 0
-	elseif string.sub(searchName, 1, #query) == query then
-		score = 1
-	elseif string.find(searchName, query, 1, true) ~= nil then
-		score = 2
-	elseif entry.searchText ~= nil and entry.searchText ~= searchName and string.find(entry.searchText, query, 1, true) ~= nil then
-		score = 3
-	end
-	if score ~= nil then
-		list[#list + 1] = {entry = entry, score = score}
-	end
-end
-
-local function Search(query)
-	local queryText = Lower(Trim(query))
-	if queryText == "" then return {}, 0 end
-	EnsureIndex()
-	local found = {}
-	if index ~= nil and type(index.entries) == "table" then
-		for i = 1, #index.entries do Consider(found, index.entries[i], queryText) end
-	end
-	local markers = GetMarkerEntries()
-	for i = 1, #markers do Consider(found, markers[i], queryText) end
-	table.sort(found, function(a, b)
-		if a.score ~= b.score then return a.score < b.score end
-		local ka = KIND_ORDER[a.entry.kind] or 99
-		local kb = KIND_ORDER[b.entry.kind] or 99
-		if ka ~= kb then return ka < kb end
-		local na, nb = a.entry.searchName or "", b.entry.searchName or ""
-		if na ~= nb then return na < nb end
-		return (a.entry.mapID or 0) < (b.entry.mapID or 0)
-	end)
-	local out = {}
-	local count = math.min(#found, MAX_RESULTS)
-	for i = 1, count do out[i] = found[i].entry end
-	return out, #found
-end
-
-local function JumpToMap(mapID)
-	if not ValidNumber(mapID) or GetMapInfo(mapID) == nil then return false end
-	if WorldMapFrame ~= nil and WorldMapFrame.GetMapID ~= nil then
-		local ok, current = pcall(WorldMapFrame.GetMapID, WorldMapFrame)
-		if ok and current == mapID then return true end
-	end
-	if WildMaps.SetWorldMapID ~= nil then
-		local ok = pcall(WildMaps.SetWorldMapID, WildMaps, mapID)
-		if ok then return true end
-	end
-	if WorldMapFrame ~= nil and WorldMapFrame.SetMapID ~= nil then
-		local ok = pcall(WorldMapFrame.SetMapID, WorldMapFrame, mapID)
-		if ok then return true end
-	end
-	return false
-end
-
-local function PlayWaypointSound()
-	if SOUNDKIT ~= nil and SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON ~= nil and PlaySound ~= nil then pcall(PlaySound, SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON) end
-end
-
-local function SetWaypoint(entry)
-	if entry == nil or not ValidNumber(entry.mapID) then return end
-	if entry.x == nil or entry.y == nil or not ValidNumber(entry.x) or not ValidNumber(entry.y) then return end
-	if entry.x < 0 or entry.x > 1 or entry.y < 0 or entry.y > 1 then return end
-	if WildMaps.HasWaypointSupport ~= nil and not WildMaps:HasWaypointSupport() then return end
-	if WildMaps.SetTrackedWaypoint == nil then return end
-	local ok, set = pcall(WildMaps.SetTrackedWaypoint, WildMaps, entry.mapID, entry.x, entry.y)
-	if not ok or not set then return end
-	if entry.kind == "marker" and entry.marker ~= nil and WildMaps.SetWaypointPinIcon ~= nil and WildMaps.CustomMarkers ~= nil and WildMaps.CustomMarkers.ResolveIcon ~= nil then
-		local okIcon, icon = pcall(WildMaps.CustomMarkers.ResolveIcon, entry.marker.icon)
-		if okIcon and icon ~= nil then pcall(WildMaps.SetWaypointPinIcon, WildMaps, {icon = icon, round = true}) end
-	end
-	PlayWaypointSound()
-end
-
-local RefreshResults
-
-local function Choose(entry)
-	if entry == nil then return end
-	JumpToMap(entry.mapID)
-	SetWaypoint(entry)
-	HideDropdown()
-	if box ~= nil then
-		box:SetText("")
-		if box.ClearFocus ~= nil then box:ClearFocus() end
-	end
-end
-
-local function MoveSelection(delta)
-	if dropdown == nil or not dropdown:IsShown() or results == nil or #results == 0 then return end
-	local count = math.min(#results, MAX_RESULTS)
-	local nextIndex = (selectedIndex or 1) + delta
-	if nextIndex < 1 then nextIndex = count end
-	if nextIndex > count then nextIndex = 1 end
-	selectedIndex = nextIndex
-	UpdateHighlight()
-end
-
-local function CreateUI()
-	if frame ~= nil or WorldMapFrame == nil then return end
-	frame = CreateFrame("Frame", "WildMapsMapSearchFrame", WorldMapFrame)
-	frame:SetSize(SEARCH_WIDTH, 24)
-	frame:EnableMouse(true)
-	frame:Hide()
-	frame.bg = frame:CreateTexture(nil, "BACKGROUND")
-	frame.bg:SetAllPoints(frame)
-	frame.bg:SetColorTexture(0.05, 0.045, 0.035, 0.94)
-	frame.borders = {}
-	for i = 1, 4 do
-		local edge = frame:CreateTexture(nil, "BORDER")
-		edge:SetColorTexture(0.48, 0.41, 0.27, 0.9)
-		frame.borders[i] = edge
-	end
-	frame.borders[1]:SetPoint("TOPLEFT", 0, 0)
-	frame.borders[1]:SetPoint("TOPRIGHT", 0, 0)
-	frame.borders[1]:SetHeight(1)
-	frame.borders[2]:SetPoint("BOTTOMLEFT", 0, 0)
-	frame.borders[2]:SetPoint("BOTTOMRIGHT", 0, 0)
-	frame.borders[2]:SetHeight(1)
-	frame.borders[3]:SetPoint("TOPLEFT", 0, 0)
-	frame.borders[3]:SetPoint("BOTTOMLEFT", 0, 0)
-	frame.borders[3]:SetWidth(1)
-	frame.borders[4]:SetPoint("TOPRIGHT", 0, 0)
-	frame.borders[4]:SetPoint("BOTTOMRIGHT", 0, 0)
-	frame.borders[4]:SetWidth(1)
-
-	box = CreateFrame("EditBox", "WildMapsMapSearchBox", frame, "InputBoxTemplate")
-	box:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -2)
-	box:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -22, 2)
-	box:SetAutoFocus(false)
-	box:SetMaxLetters(60)
-	box:SetTextColor(0.95, 0.93, 0.88)
-	if box.SetTextInsets ~= nil then box:SetTextInsets(2, 2, 0, 0) end
-	if box.GetRegions ~= nil then
-		for _, region in ipairs({box:GetRegions()}) do
-			if region ~= nil and region.SetAlpha ~= nil then region:SetAlpha(0) end
+local function StageQuests(st, deadline)
+	local givers = WildMaps.QUESTGIVERS
+	local info = WildMaps.QUESTINFO
+	if type(givers) ~= "table" or type(info) ~= "table" then return true end
+	if st.qMaps == nil then
+		st.qMaps = {}
+		for mapID in pairs(givers) do
+			tinsert(st.qMaps, mapID)
 		end
+
+		st.qMapIdx = 1
+		st.qRowIdx = 1
+		st.qSeen = {}
 	end
 
-	box.hint = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	box.hint:SetPoint("LEFT", frame, "LEFT", 9, 0)
-	box.hint:SetText(Translate("LID_MAPSEARCH", "Search the map..."))
-	box.hint:SetTextColor(0.55, 0.52, 0.46)
+	local playerSide = st.faction == "A" and 1 or (st.faction == "H" and 2 or nil)
+	local isCompleted = C_QuestLog ~= nil and C_QuestLog.IsQuestFlaggedCompleted or IsQuestFlaggedCompleted
+	local getTitle = C_QuestLog ~= nil and C_QuestLog.GetTitleForQuestID or nil
+	local processed = 0
+	while st.qMapIdx <= #st.qMaps do
+		local mapID = st.qMaps[st.qMapIdx]
+		local rows = givers[mapID]
+		while rows ~= nil and st.qRowIdx <= #rows do
+			local giver = rows[st.qRowIdx]
+			st.qRowIdx = st.qRowIdx + 1
+			processed = processed + 1
+			IndexQuestGiver(st, mapID, giver, playerSide, isCompleted, getTitle, info)
+			if processed >= 40 then
+				processed = 0
+				if debugprofilestop ~= nil and debugprofilestop() >= deadline then return false end
+			end
+		end
 
-	box.clear = CreateFrame("Button", nil, frame)
-	box.clear:SetSize(16, 16)
-	box.clear:SetPoint("RIGHT", frame, "RIGHT", -4, 0)
-	box.clear.text = box.clear:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	box.clear.text:SetPoint("CENTER", 0, 0)
-	box.clear.text:SetText("x")
-	box.clear.text:SetTextColor(0.7, 0.7, 0.7)
-	box.clear:SetScript("OnEnter", function(self) self.text:SetTextColor(1, 1, 1) end)
-	box.clear:SetScript("OnLeave", function(self) self.text:SetTextColor(0.7, 0.7, 0.7) end)
-	box.clear:SetScript("OnClick", function()
-		box:SetText("")
-		if box.ClearFocus ~= nil then box:ClearFocus() end
-		HideDropdown()
-	end)
-	box.clear:Hide()
-
-	dropdown = CreateFrame("Frame", "WildMapsMapSearchResults", WorldMapFrame)
-	dropdown:SetSize(SEARCH_WIDTH, MAX_RESULTS * ROW_HEIGHT + 4)
-	dropdown:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, -2)
-	dropdown:EnableMouse(true)
-	dropdown:Hide()
-	dropdown.bg = dropdown:CreateTexture(nil, "BACKGROUND")
-	dropdown.bg:SetAllPoints(dropdown)
-	dropdown.bg:SetColorTexture(0.04, 0.035, 0.03, 0.96)
-	dropdown.borders = {}
-	for i = 1, 4 do
-		local edge = dropdown:CreateTexture(nil, "BORDER")
-		edge:SetColorTexture(0.48, 0.41, 0.27, 0.9)
-		dropdown.borders[i] = edge
-	end
-	dropdown.borders[1]:SetPoint("TOPLEFT", 0, 0)
-	dropdown.borders[1]:SetPoint("TOPRIGHT", 0, 0)
-	dropdown.borders[1]:SetHeight(1)
-	dropdown.borders[2]:SetPoint("BOTTOMLEFT", 0, 0)
-	dropdown.borders[2]:SetPoint("BOTTOMRIGHT", 0, 0)
-	dropdown.borders[2]:SetHeight(1)
-	dropdown.borders[3]:SetPoint("TOPLEFT", 0, 0)
-	dropdown.borders[3]:SetPoint("BOTTOMLEFT", 0, 0)
-	dropdown.borders[3]:SetWidth(1)
-	dropdown.borders[4]:SetPoint("TOPRIGHT", 0, 0)
-	dropdown.borders[4]:SetPoint("BOTTOMRIGHT", 0, 0)
-	dropdown.borders[4]:SetWidth(1)
-
-	rows = {}
-	for i = 1, MAX_RESULTS do
-		local row = CreateFrame("Button", nil, dropdown)
-		row:SetHeight(ROW_HEIGHT)
-		row:SetPoint("TOPLEFT", dropdown, "TOPLEFT", 2, -2 - (i - 1) * ROW_HEIGHT)
-		row:SetPoint("TOPRIGHT", dropdown, "TOPRIGHT", -2, -2 - (i - 1) * ROW_HEIGHT)
-		row:RegisterForClicks("LeftButtonUp")
-		row.sel = row:CreateTexture(nil, "BACKGROUND")
-		row.sel:SetAllPoints(row)
-		row.sel:SetColorTexture(1, 0.82, 0.25, 0.16)
-		row.sel:Hide()
-		row.highlight = row:CreateTexture(nil, "HIGHLIGHT")
-		row.highlight:SetAllPoints(row)
-		row.highlight:SetColorTexture(1, 1, 1, 0.06)
-		row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		row.name:SetPoint("LEFT", row, "LEFT", 6, 0)
-		row.name:SetWidth(150)
-		row.name:SetJustifyH("LEFT")
-		row.name:SetWordWrap(false)
-		row.subtitle = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-		row.subtitle:SetPoint("RIGHT", row, "RIGHT", -6, 0)
-		row.subtitle:SetWidth(110)
-		row.subtitle:SetJustifyH("RIGHT")
-		row.subtitle:SetWordWrap(false)
-		row:SetScript("OnEnter", function()
-			selectedIndex = i
-			UpdateHighlight()
-		end)
-		row:SetScript("OnClick", function()
-			Choose(results ~= nil and results[i] or nil)
-		end)
-		row:Hide()
-		rows[i] = row
+		st.qMapIdx = st.qMapIdx + 1
+		st.qRowIdx = 1
 	end
 
-	box:SetScript("OnTextChanged", function(self)
-		local text = self:GetText() or ""
-		box.hint:SetShown(text == "")
-		box.clear:SetShown(text ~= "")
-		RefreshResults()
-	end)
-	box:SetScript("OnEnterPressed", function(self)
-		if results ~= nil and selectedIndex ~= nil and selectedIndex >= 1 and results[selectedIndex] ~= nil then
-			Choose(results[selectedIndex])
-		elseif (self:GetText() or "") == "" and self.ClearFocus ~= nil then
-			self:ClearFocus()
-		end
-	end)
-	box:SetScript("OnEscapePressed", function(self)
-		if (self:GetText() or "") ~= "" then
-			self:SetText("")
-		end
-		HideDropdown()
-		if self.ClearFocus ~= nil then self:ClearFocus() end
-	end)
-	box:SetScript("OnKeyDown", function(self, key)
-		if key == "DOWN" then
-			MoveSelection(1)
-		elseif key == "UP" then
-			MoveSelection(-1)
-		end
-	end)
-	box:SetScript("OnEditFocusGained", function(self)
-		if (self:GetText() or "") ~= "" then RefreshResults() end
-	end)
-	box:SetScript("OnEditFocusLost", function(self)
-		if C_Timer == nil or C_Timer.After == nil then return end
-		self.focusToken = (self.focusToken or 0) + 1
-		local token = self.focusToken
-		C_Timer.After(0.2, function()
-			if box == nil or box.focusToken ~= token then return end
-			if dropdown ~= nil and dropdown:IsShown() and not (dropdown:IsMouseOver() or frame:IsMouseOver()) then dropdown:Hide() end
-		end)
-	end)
+	return true
 end
 
-RefreshResults = function()
-	if box == nil or dropdown == nil then return end
-	local text = box:GetText() or ""
-	if Trim(text) == "" then
-		results, totalResults, selectedIndex = {}, 0, 0
-		HideDropdown()
-		return
-	end
-	local list, total = Search(text)
-	results, totalResults = list, total or #list
-	selectedIndex = 0
-	local count = math.min(#list, MAX_RESULTS)
-	if count == 0 then
-		HideDropdown()
-		return
-	end
-	for i = 1, MAX_RESULTS do
-		local row = rows[i]
-		if row ~= nil then
-			if i <= count then
-				local entry = list[i]
-				row.name:SetText(entry.name or "")
-				row.subtitle:SetText(entry.subtitle or "")
-				row:Show()
+local STAGES = {
+	StageZones,
+	StageTownsAndDistricts,
+	StageDungeons,
+	StageNpcServices,
+	StageQuests,
+}
+
+local RunSearch
+
+local function StepIndex()
+	local st = Search.indexState
+	if st == nil or not Search.indexing then return end
+	local deadline = debugprofilestop ~= nil and (debugprofilestop() + INDEX_BUDGET_MS) or 0
+	while st.stage <= #STAGES do
+		local done = STAGES[st.stage](st, deadline)
+		if not done then
+			if C_Timer ~= nil and C_Timer.After ~= nil then
+				C_Timer.After(0, StepIndex)
 			else
-				row:Hide()
+				StepIndex()
+			end
+
+			return
+		end
+
+		st.stage = st.stage + 1
+		if st.stage <= #STAGES and debugprofilestop ~= nil and debugprofilestop() >= deadline then
+			if C_Timer ~= nil and C_Timer.After ~= nil then
+				C_Timer.After(0, StepIndex)
+			else
+				StepIndex()
+			end
+
+			return
+		end
+	end
+
+	Search.index = st.items
+	Search.indexKey = st.key
+	Search.indexing = false
+	Search.indexState = nil
+	if Search.dropdown ~= nil and Search.dropdown:IsShown() then RunSearch() end
+end
+
+function Search.EnsureIndex()
+	local key = GetIndexKey()
+	if Search.index ~= nil and Search.indexKey == key then return true end
+	if Search.indexing and Search.indexState ~= nil and Search.indexState.key == key then return false end
+	Search.index = nil
+	Search.indexing = true
+	Search.indexState = {
+		key = key,
+		faction = GetPlayerFactionCode(),
+		stage = 1,
+		items = {},
+	}
+
+	StepIndex()
+
+	return Search.index ~= nil
+end
+
+function Search.InvalidateIndex()
+	Search.index = nil
+	Search.indexKey = nil
+	Search.indexing = false
+	Search.indexState = nil
+end
+
+local function ScoreItem(item, terms, fullQuery, curMapID)
+	local hay = item.hay
+	for i = 1, #terms do
+		if string.find(hay, terms[i], 1, true) == nil then return nil end
+	end
+
+	local score = 0
+	local nl = item.nameLow
+	if nl == fullQuery then
+		score = 100
+	elseif string.sub(nl, 1, #fullQuery) == fullQuery then
+		score = 65
+	elseif string.find(nl, " " .. fullQuery, 1, true) ~= nil then
+		score = 45
+	elseif string.find(nl, fullQuery, 1, true) ~= nil then
+		score = 25
+	else
+		score = 12
+	end
+
+	if curMapID ~= nil and item.mapID == curMapID then score = score + 25 end
+	score = score - (item.priority or 5)
+
+	return score
+end
+
+local function CollectCustomMarkers(results, terms, fullQuery, curMapID)
+	if Search.activeFilter ~= "all" and Search.activeFilter ~= "place" then return end
+	if type(MAUTTAB) ~= "table" or type(MAUTTAB.CUSTOMMARKERS) ~= "table" then return end
+	for mapID, list in pairs(MAUTTAB.CUSTOMMARKERS) do
+		if type(list) == "table" then
+			for _, m in ipairs(list) do
+				local name = type(m.name) == "string" and m.name ~= "" and m.name or WildMaps:Trans("LID_CUSTOMMARKERS")
+				local zoneName = GetZoneName(mapID)
+				local item = {
+					cat = "place",
+					name = name,
+					nameLow = string.lower(name),
+					sub = WildMaps:Trans("LID_CUSTOMMARKERS"),
+					mapID = mapID,
+					zoneName = zoneName,
+					x = m.x,
+					y = m.y,
+					icon = m.icon or "Interface\\Icons\\INV_Misc_Map_01",
+					hay = string.lower(name .. " " .. zoneName),
+					priority = 1,
+				}
+				local score = ScoreItem(item, terms, fullQuery, curMapID)
+				if score ~= nil then
+					item._score = score
+					tinsert(results, item)
+				end
 			end
 		end
 	end
-	selectedIndex = 1
-	UpdateHighlight()
-	dropdown:SetHeight(count * ROW_HEIGHT + 4)
-	if not dropdown:IsShown() then dropdown:Show() end
+end
+
+local function RenderResults()
+	local dd = Search.dropdown
+	if dd == nil then return end
+	local count = #Search.results
+	local maxOff = math.max(0, count - VISIBLE_ROWS)
+	if Search.scrollOffset > maxOff then Search.scrollOffset = maxOff end
+	if Search.scrollOffset < 0 then Search.scrollOffset = 0 end
+	if count == 0 then
+		for i = 1, VISIBLE_ROWS do
+			Search.rowPool[i]:Hide()
+		end
+
+		if Search.indexing then
+			dd.status:SetText(WildMaps:Trans("LID_SEARCH_INDEXING"))
+		elseif #Search.query < 2 then
+			dd.status:SetText(WildMaps:Trans("LID_SEARCH_HINT"))
+		else
+			dd.status:SetText(WildMaps:Trans("LID_SEARCH_EMPTY"))
+		end
+
+		dd.status:Show()
+		dd:SetHeight(FILTER_H + 34)
+
+		return
+	end
+
+	dd.status:Hide()
+	local shown = math.min(VISIBLE_ROWS, count)
+	for i = 1, VISIBLE_ROWS do
+		local row = Search.rowPool[i]
+		local idx = Search.scrollOffset + i
+		local item = idx <= count and Search.results[idx] or nil
+		if item ~= nil then
+			row.item = item
+			row.idx = idx
+			ApplyRowIcon(row.icon, item.icon)
+			row.title:SetText(item.name)
+			local zoneLabel = item.zoneName ~= "" and item.zoneName ~= item.name and item.zoneName or (item.sub or "")
+			row.zone:SetText(zoneLabel)
+			row.selBg:SetShown(idx == Search.selectedIdx)
+			row:Show()
+		else
+			row.item = nil
+			row:Hide()
+		end
+	end
+
+	dd:SetHeight(FILTER_H + shown * ROW_H + 8)
+end
+
+RunSearch = function()
+	wipe(Search.results)
+	Search.scrollOffset = 0
+	Search.selectedIdx = 1
+	local q = strtrim(string.lower(Search.query or ""))
+	if #q < 2 then
+		RenderResults()
+
+		return
+	end
+
+	if not Search.EnsureIndex() then
+		RenderResults()
+
+		return
+	end
+
+	local terms = {}
+	for w in string.gmatch(q, "%S+") do
+		tinsert(terms, w)
+	end
+
+	if #terms == 0 then
+		RenderResults()
+
+		return
+	end
+
+	local curMapID = GetCurrentMapID()
+	local filter = Search.activeFilter
+	local list = Search.index or {}
+	local matches = {}
+	for i = 1, #list do
+		local item = list[i]
+		if filter == "all" or item.cat == filter then
+			local score = ScoreItem(item, terms, q, curMapID)
+			if score ~= nil then
+				item._score = score
+				tinsert(matches, item)
+			end
+		end
+	end
+
+	CollectCustomMarkers(matches, terms, q, curMapID)
+	table.sort(matches, function(a, b)
+		if a._score ~= b._score then return a._score > b._score end
+
+		return a.nameLow < b.nameLow
+	end)
+
+	local limit = math.min(MAX_RESULTS, #matches)
+	for i = 1, limit do
+		Search.results[i] = matches[i]
+	end
+
+	RenderResults()
+end
+
+local function ScheduleSearch()
+	if Search.debounceTimer ~= nil and Search.debounceTimer.Cancel ~= nil then
+		Search.debounceTimer:Cancel()
+		Search.debounceTimer = nil
+	end
+
+	if C_Timer ~= nil and C_Timer.NewTimer ~= nil then
+		Search.debounceTimer = C_Timer.NewTimer(DEBOUNCE_SEC, function()
+			Search.debounceTimer = nil
+			RunSearch()
+		end)
+	else
+		RunSearch()
+	end
+end
+
+local function PositionDropdown()
+	local dd = Search.dropdown
+	local bar = Search.bar
+	if dd == nil or bar == nil then return end
+	dd:ClearAllPoints()
+	local bottom = bar:GetBottom() or 400
+	local up = bottom < 260
+	local mapRight = (map.GetRight ~= nil and map:GetRight()) or (UIParent ~= nil and UIParent.GetWidth ~= nil and UIParent:GetWidth()) or 1000
+	local barLeft = (bar.GetLeft ~= nil and bar:GetLeft()) or 0
+	local alignRight = (barLeft + DROP_WIDTH) > (mapRight - 8)
+	if up and alignRight then
+		dd:SetPoint("BOTTOMRIGHT", bar, "TOPRIGHT", 0, 3)
+	elseif up then
+		dd:SetPoint("BOTTOMLEFT", bar, "TOPLEFT", 0, 3)
+	elseif alignRight then
+		dd:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", 0, -3)
+	else
+		dd:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -3)
+	end
+end
+
+local function GetSearchPalette()
+	local design = WildMaps.GetDesign ~= nil and WildMaps:GetDesign() or "forever"
+	if WildMaps.GetUIPalette ~= nil then return WildMaps:GetUIPalette(design) end
+
+	return {
+		windowBg = {0.06, 0.05, 0.04, 0.95},
+		cardBorder = {0.44, 0.36, 0.22, 0.9},
+		accent = {0.92, 0.75, 0.28, 1},
+		accentSoft = {0.85, 0.68, 0.22, 0.24},
+		pillBg = {0.14, 0.11, 0.07, 0.9},
+		rowHover = {1, 0.82, 0.3, 0.14},
+		text = {0.95, 0.92, 0.85},
+		textActive = {1, 0.86, 0.36},
+		muted = {0.7, 0.65, 0.54},
+	}
+end
+
+local function CloseDropdown(dropFocus)
+	if Search.dropdown ~= nil then Search.dropdown:Hide() end
+	if dropFocus and Search.editbox ~= nil and Search.editbox.ClearFocus ~= nil then Search.editbox:ClearFocus() end
+	if Search.bar ~= nil and Search.bar.border ~= nil then Search.bar.border:SetColor(unpack(GetSearchPalette().cardBorder)) end
+	if WildMaps:GetConfig("SEARCHWIDGETMODE", "BAR") == "BUTTON" and Search.expanded and (dropFocus or strtrim(Search.query or "") == "") then
+		Search.expanded = false
+		Search.Layout()
+	end
+end
+
+local function ClearSearchInput()
+	if Search.debounceTimer ~= nil and Search.debounceTimer.Cancel ~= nil then
+		Search.debounceTimer:Cancel()
+		Search.debounceTimer = nil
+	end
+
+	Search.query = ""
+	Search.scrollOffset = 0
+	Search.selectedIdx = 1
+	wipe(Search.results)
+	if Search.editbox ~= nil then
+		Search.editbox:SetText("")
+		if Search.editbox.hint ~= nil then Search.editbox.hint:Show() end
+	end
+
+	if Search.clearBtn ~= nil then Search.clearBtn:Hide() end
+end
+
+local function ActivateResult(item, skipWaypoint)
+	if item == nil or item.mapID == nil then return end
+	if WildMaps.SetWorldMapID ~= nil then WildMaps:SetWorldMapID(item.mapID) end
+	local wantWp = not skipWaypoint and WildMaps:GetConfig("SEARCHSETWAYPOINT", true) == true
+	if wantWp and item.x ~= nil and item.y ~= nil and WildMaps.SetTrackedWaypoint ~= nil then
+		local ok = WildMaps:SetTrackedWaypoint(item.mapID, item.x, item.y)
+		if ok and SOUNDKIT ~= nil and SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON ~= nil and PlaySound ~= nil then
+			PlaySound(SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON)
+		end
+	end
+
+	ClearSearchInput()
+	CloseDropdown(true)
+end
+
+local function UpdateFilterVisuals()
+	local p = GetSearchPalette()
+	for _, btn in ipairs(Search.filterBtns) do
+		local active = btn.filterID == Search.activeFilter
+		if active then
+			SetSolidColor(btn.bg, unpack(p.accentSoft))
+			btn.label:SetTextColor(unpack(p.textActive))
+		else
+			SetSolidColor(btn.bg, unpack(p.pillBg))
+			btn.label:SetTextColor(unpack(p.muted))
+		end
+	end
+end
+
+function Search.ApplyDesign()
+	local p = GetSearchPalette()
+	if Search.bar ~= nil then
+		SetSolidColor(Search.bar.bg, unpack(p.windowBg))
+		local focused = Search.editbox ~= nil and Search.editbox.HasFocus ~= nil and Search.editbox:HasFocus()
+		Search.bar.border:SetColor(unpack(focused and p.accent or p.cardBorder))
+		Search.bar.icon:SetVertexColor(unpack(p.muted))
+	end
+
+	if Search.compactBtn ~= nil then
+		SetSolidColor(Search.compactBtn.bg, unpack(p.windowBg))
+		Search.compactBtn.border:SetColor(unpack(p.cardBorder))
+		if Search.compactBtn.hl ~= nil then SetSolidColor(Search.compactBtn.hl, unpack(p.rowHover)) end
+	end
+
+	if Search.editbox ~= nil then Search.editbox:SetTextColor(unpack(p.text)) end
+	if Search.clearBtn ~= nil then Search.clearBtn.label:SetTextColor(unpack(p.muted)) end
+	if Search.dropdown ~= nil then
+		SetSolidColor(Search.dropdown.bg, unpack(p.windowBg))
+		Search.dropdown.border:SetColor(unpack(p.cardBorder))
+		if Search.dropdown.sep ~= nil then SetSolidColor(Search.dropdown.sep, unpack(p.cardBorder)) end
+		Search.dropdown.status:SetTextColor(unpack(p.muted))
+	end
+
+	for _, row in ipairs(Search.rowPool) do
+		SetSolidColor(row.selBg, unpack(p.accentSoft))
+		if row.hl ~= nil then SetSolidColor(row.hl, unpack(p.rowHover)) end
+		row.title:SetTextColor(unpack(p.text))
+		row.zone:SetTextColor(unpack(p.muted))
+	end
+
+	UpdateFilterVisuals()
+end
+
+local function OpenDropdown()
+	if Search.dropdown == nil then return end
+	PositionDropdown()
+	Search.dropdown:Show()
+	UpdateFilterVisuals()
+	Search.EnsureIndex()
+	RenderResults()
+end
+
+local function CreateDropdown()
+	local dd = CreateFrame("Frame", "WildMapsSearchDropdown", UIParent)
+	dd:SetFrameStrata("FULLSCREEN_DIALOG")
+	dd:SetFrameLevel(320)
+	dd:SetClampedToScreen(true)
+	dd:SetWidth(DROP_WIDTH)
+	dd:SetHeight(FILTER_H + 34)
+	dd:EnableMouse(true)
+	dd:EnableMouseWheel(true)
+	dd.bg = dd:CreateTexture(nil, "BACKGROUND")
+	dd.bg:SetAllPoints(dd)
+	SetSolidColor(dd.bg, 0.06, 0.08, 0.12, 0.96)
+	dd.border = AddBorder(dd, 0.28, 0.38, 0.52, 0.92)
+
+	local filterBar = CreateFrame("Frame", nil, dd)
+	filterBar:SetPoint("TOPLEFT", dd, "TOPLEFT", 4, -3)
+	filterBar:SetPoint("TOPRIGHT", dd, "TOPRIGHT", -4, -3)
+	filterBar:SetHeight(FILTER_H - 4)
+	local chipW = math.floor((DROP_WIDTH - 8 - (#FILTER_DEFS - 1) * 3) / #FILTER_DEFS)
+	for i, def in ipairs(FILTER_DEFS) do
+		local chip = CreateFrame("Button", nil, filterBar)
+		chip:SetSize(chipW, FILTER_H - 4)
+		chip:SetPoint("LEFT", filterBar, "LEFT", (i - 1) * (chipW + 3), 0)
+		chip.filterID = def.id
+		chip.labelKey = def.label
+		chip.bg = chip:CreateTexture(nil, "BACKGROUND")
+		chip.bg:SetAllPoints(chip)
+		local hl = chip:CreateTexture(nil, "HIGHLIGHT")
+		hl:SetAllPoints(chip)
+		SetSolidColor(hl, 0.35, 0.72, 1, 0.18)
+		chip.label = chip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		chip.label:SetAllPoints(chip)
+		chip.label:SetJustifyH("CENTER")
+		chip.label:SetWordWrap(false)
+		chip.label:SetText(WildMaps:Trans(def.label))
+		chip:SetScript("OnClick", function()
+			Search.activeFilter = def.id
+			UpdateFilterVisuals()
+			RunSearch()
+		end)
+		Search.filterBtns[i] = chip
+	end
+
+	dd.sep = dd:CreateTexture(nil, "ARTWORK")
+	dd.sep:SetPoint("TOPLEFT", dd, "TOPLEFT", 1, -(FILTER_H + 1))
+	dd.sep:SetPoint("TOPRIGHT", dd, "TOPRIGHT", -1, -(FILTER_H + 1))
+	dd.sep:SetHeight(1)
+
+	dd.status = dd:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	dd.status:SetPoint("TOPLEFT", dd, "TOPLEFT", 10, -(FILTER_H + 10))
+	dd.status:SetPoint("TOPRIGHT", dd, "TOPRIGHT", -10, -(FILTER_H + 10))
+	dd.status:SetJustifyH("CENTER")
+	dd.status:SetTextColor(0.64, 0.72, 0.82)
+
+	for i = 1, VISIBLE_ROWS do
+		local row = CreateFrame("Button", nil, dd)
+		row:SetHeight(ROW_H)
+		row:SetPoint("TOPLEFT", dd, "TOPLEFT", 2, -(FILTER_H + 4 + (i - 1) * ROW_H))
+		row:SetPoint("TOPRIGHT", dd, "TOPRIGHT", -2, -(FILTER_H + 4 + (i - 1) * ROW_H))
+		row.selBg = row:CreateTexture(nil, "BACKGROUND")
+		row.selBg:SetAllPoints(row)
+		SetSolidColor(row.selBg, 0.24, 0.56, 0.92, 0.26)
+		row.selBg:Hide()
+		row.hl = row:CreateTexture(nil, "HIGHLIGHT")
+		row.hl:SetAllPoints(row)
+		row.icon = row:CreateTexture(nil, "OVERLAY")
+		row.icon:SetSize(16, 16)
+		row.icon:SetPoint("LEFT", row, "LEFT", 6, 0)
+		row.zone = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		row.zone:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+		row.zone:SetWidth(104)
+		row.zone:SetJustifyH("RIGHT")
+		row.zone:SetWordWrap(false)
+		row.zone:SetTextColor(0.58, 0.68, 0.8)
+		row.title = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+		row.title:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
+		row.title:SetPoint("RIGHT", row.zone, "LEFT", -6, 0)
+		row.title:SetJustifyH("LEFT")
+		row.title:SetWordWrap(false)
+		row:SetScript("OnClick", function(sel)
+			if sel.item ~= nil then ActivateResult(sel.item, IsShiftKeyDown ~= nil and IsShiftKeyDown()) end
+		end)
+		row:SetScript("OnEnter", function(sel)
+			local it = sel.item
+			if it == nil then return end
+			Search.selectedIdx = sel.idx or 1
+			for j = 1, VISIBLE_ROWS do
+				Search.rowPool[j].selBg:SetShown(Search.rowPool[j].idx == Search.selectedIdx)
+			end
+
+			GameTooltip:SetOwner(sel, "ANCHOR_RIGHT")
+			GameTooltip:SetText(it.name or "", 1, 1, 1)
+			if it.sub ~= nil and it.sub ~= "" then GameTooltip:AddLine(it.sub, 1, 0.82, 0, true) end
+			if it.zoneName ~= nil and it.zoneName ~= "" then
+				if it.x ~= nil and it.y ~= nil then
+					GameTooltip:AddLine(format("%s (%.1f, %.1f)", it.zoneName, it.x * 100, it.y * 100), 0.7, 0.78, 0.88)
+				else
+					GameTooltip:AddLine(it.zoneName, 0.7, 0.78, 0.88)
+				end
+			end
+
+			if it.x ~= nil and it.y ~= nil and WildMaps:GetConfig("SEARCHSETWAYPOINT", true) then
+				GameTooltip:AddLine(WildMaps:Trans("LID_SEARCH_CLICK_HINT"), 0.55, 0.82, 1, true)
+			else
+				GameTooltip:AddLine(WildMaps:Trans("LID_CLICKTOOPENMAP"), 0.55, 0.82, 1, true)
+			end
+
+			GameTooltip:Show()
+		end)
+		row:SetScript("OnLeave", function(sel) if GameTooltip:GetOwner() == sel then GameTooltip:Hide() end end)
+		row:Hide()
+		Search.rowPool[i] = row
+	end
+
+	dd:SetScript("OnMouseWheel", function(_, delta)
+		if #Search.results <= VISIBLE_ROWS then return end
+		Search.scrollOffset = Search.scrollOffset - delta * 2
+		RenderResults()
+	end)
+
+	dd:Hide()
+	Search.dropdown = dd
+end
+
+function Search.Layout()
+	local frame = Search.frame
+	if frame == nil then return end
+	local isEditing = WildMaps.IsMapEditMode ~= nil and WildMaps:IsMapEditMode()
+	local instShown = WildMaps.IsInstanceMapShown ~= nil and WildMaps:IsInstanceMapShown()
+	local visible = WildMaps.IsMapEditElementVisible ~= nil and WildMaps:IsMapEditElementVisible(Search.element) or true
+	if WildMaps.IsModuleEnabled ~= nil and not WildMaps:IsModuleEnabled("NAVIGATION") then visible = false end
+	if instShown and not isEditing then visible = false end
+	frame:SetShown(visible)
+	if not visible then
+		CloseDropdown(true)
+
+		return
+	end
+
+	local mode = WildMaps:GetConfig("SEARCHWIDGETMODE", "BAR")
+	local showBar = mode ~= "BUTTON" or Search.expanded or isEditing
+	if showBar then
+		frame:SetSize(BAR_WIDTH, BAR_HEIGHT)
+		Search.bar:Show()
+		Search.compactBtn:Hide()
+	else
+		frame:SetSize(BTN_SIZE, BTN_SIZE)
+		Search.bar:Hide()
+		Search.compactBtn:Show()
+	end
+
+	if Search.editbox ~= nil then Search.editbox:EnableMouse(not isEditing) end
+	if Search.compactBtn ~= nil then Search.compactBtn:EnableMouse(not isEditing) end
+	if isEditing then CloseDropdown(true) end
+end
+
+function Search.Create()
+	if Search.ready or WildMaps.RegisterMapEditElement == nil or WildMaps.GetConfig == nil then return end
+	Search.ready = true
+	local container = map.ScrollContainer
+	local frame = CreateFrame("Frame", "WildMapsSearchWidget", map)
+	frame:SetSize(BAR_WIDTH, BAR_HEIGHT)
+	frame:SetFrameLevel(container:GetFrameLevel() + 1000)
+	Search.frame = frame
+
+	local compactBtn = CreateFrame("Button", nil, frame)
+	compactBtn:SetAllPoints(frame)
+	compactBtn.bg = compactBtn:CreateTexture(nil, "BACKGROUND")
+	compactBtn.bg:SetAllPoints(compactBtn)
+	SetSolidColor(compactBtn.bg, 0.07, 0.09, 0.13, 0.92)
+	compactBtn.border = AddBorder(compactBtn, 0.26, 0.34, 0.46, 0.9)
+	compactBtn.hl = compactBtn:CreateTexture(nil, "HIGHLIGHT")
+	compactBtn.hl:SetAllPoints(compactBtn)
+	compactBtn.icon = compactBtn:CreateTexture(nil, "OVERLAY")
+	compactBtn.icon:SetSize(15, 15)
+	compactBtn.icon:SetPoint("CENTER", compactBtn, "CENTER", 1, -1)
+	compactBtn.icon:SetTexture(SEARCH_ICON)
+	compactBtn:SetScript("OnClick", function()
+		Search.expanded = true
+		Search.Layout()
+		if Search.editbox ~= nil then Search.editbox:SetFocus() end
+	end)
+	compactBtn:SetScript("OnEnter", function(sel)
+		GameTooltip:SetOwner(sel, "ANCHOR_RIGHT")
+		GameTooltip:SetText(WildMaps:Trans("LID_SEARCHWIDGET"), 1, 1, 1)
+		GameTooltip:AddLine(WildMaps:Trans("LID_SEARCHWIDGETDESC"), nil, nil, nil, true)
+		GameTooltip:Show()
+	end)
+	compactBtn:SetScript("OnLeave", function(sel) if GameTooltip:GetOwner() == sel then GameTooltip:Hide() end end)
+	compactBtn:Hide()
+	Search.compactBtn = compactBtn
+
+	local bar = CreateFrame("Frame", nil, frame)
+	bar:SetAllPoints(frame)
+	bar.bg = bar:CreateTexture(nil, "BACKGROUND")
+	bar.bg:SetAllPoints(bar)
+	SetSolidColor(bar.bg, 0.07, 0.09, 0.13, 0.92)
+	bar.border = AddBorder(bar, 0.26, 0.34, 0.46, 0.9)
+	bar.icon = bar:CreateTexture(nil, "OVERLAY")
+	bar.icon:SetSize(14, 14)
+	bar.icon:SetPoint("LEFT", bar, "LEFT", 6, -1)
+	bar.icon:SetTexture(SEARCH_ICON)
+	bar.icon:SetVertexColor(0.68, 0.76, 0.88)
+	Search.bar = bar
+
+	local clearBtn = CreateFrame("Button", nil, bar)
+	clearBtn:SetSize(16, 16)
+	clearBtn:SetPoint("RIGHT", bar, "RIGHT", -4, 0)
+	clearBtn.label = clearBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	clearBtn.label:SetAllPoints(clearBtn)
+	clearBtn.label:SetText("x")
+	clearBtn.label:SetTextColor(0.68, 0.74, 0.82)
+	clearBtn:Hide()
+	Search.clearBtn = clearBtn
+
+	local eb = CreateFrame("EditBox", "WildMapsSearchEditBox", bar)
+	eb:SetAutoFocus(false)
+	eb:SetFontObject("GameFontHighlightSmall")
+	eb:SetPoint("TOPLEFT", bar.icon, "TOPRIGHT", 4, 2)
+	eb:SetPoint("BOTTOMRIGHT", clearBtn, "BOTTOMLEFT", -2, -2)
+	eb:SetMaxLetters(60)
+	eb.hint = eb:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	eb.hint:SetPoint("LEFT", eb, "LEFT", 2, 0)
+	eb.hint:SetText(WildMaps:Trans("LID_SEARCH_PLACEHOLDER"))
+	Search.editbox = eb
+
+	clearBtn:SetScript("OnClick", function()
+		ClearSearchInput()
+		RenderResults()
+		CloseDropdown(true)
+	end)
+
+	eb:SetScript("OnEditFocusGained", function()
+		bar.border:SetColor(unpack(GetSearchPalette().accent))
+		OpenDropdown()
+	end)
+	eb:SetScript("OnEditFocusLost", function()
+		bar.border:SetColor(unpack(GetSearchPalette().cardBorder))
+		if C_Timer ~= nil and C_Timer.After ~= nil then
+			C_Timer.After(0.14, function()
+				if eb:HasFocus() then return end
+				if Search.dropdown ~= nil and Search.dropdown:IsMouseOver() then return end
+				CloseDropdown(false)
+			end)
+		end
+	end)
+	eb:SetScript("OnEscapePressed", function() CloseDropdown(true) end)
+	eb:SetScript("OnEnterPressed", function()
+		local pick = Search.results[Search.selectedIdx] or Search.results[1]
+		if pick ~= nil then ActivateResult(pick, IsShiftKeyDown ~= nil and IsShiftKeyDown()) end
+	end)
+	eb:SetScript("OnKeyDown", function(_, key)
+		if #Search.results == 0 then return end
+		if key == "DOWN" then
+			Search.selectedIdx = math.min(#Search.results, Search.selectedIdx + 1)
+			if Search.selectedIdx > Search.scrollOffset + VISIBLE_ROWS then Search.scrollOffset = Search.selectedIdx - VISIBLE_ROWS end
+			RenderResults()
+		elseif key == "UP" then
+			Search.selectedIdx = math.max(1, Search.selectedIdx - 1)
+			if Search.selectedIdx <= Search.scrollOffset then Search.scrollOffset = math.max(0, Search.selectedIdx - 1) end
+			RenderResults()
+		end
+	end)
+	eb:SetScript("OnTextChanged", function(sel, userInput)
+		local txt = sel:GetText() or ""
+		Search.query = txt
+		eb.hint:SetShown(txt == "")
+		clearBtn:SetShown(txt ~= "")
+		if not userInput and txt == "" then return end
+		if Search.dropdown ~= nil and not Search.dropdown:IsShown() and sel:HasFocus() then OpenDropdown() end
+		ScheduleSearch()
+	end)
+
+	CreateDropdown()
+	Search.element = {
+		key = "SEARCHWIDGET",
+		title = "LID_SEARCHWIDGET",
+		frame = frame,
+		defaultPoint = {"TOPRIGHT", -50, -14},
+		defaultAlign = "RIGHT",
+		options = {
+			scale = true,
+		},
+		OnLayout = Search.Layout,
+		OnEditMode = Search.Layout,
+	}
+
+	WildMaps:RegisterMapEditElement(Search.element)
+	map:HookScript("OnShow", function() Search.Layout() end)
+	map:HookScript("OnHide", function() CloseDropdown(true) end)
+	Search.ApplyDesign()
+	Search.Layout()
 end
 
 function WildMaps:RefreshMapSearch()
-	if WorldMapFrame == nil then return end
-	if not Enabled() then
-		if frame ~= nil and frame:IsShown() then frame:Hide() end
-		HideDropdown()
-		return
+	if not Search.ready then Search.Create() end
+	if Search.editbox ~= nil and Search.editbox.hint ~= nil then Search.editbox.hint:SetText(WildMaps:Trans("LID_SEARCH_PLACEHOLDER")) end
+	for _, btn in ipairs(Search.filterBtns) do
+		btn.label:SetText(WildMaps:Trans(btn.labelKey))
 	end
-	if frame == nil and ShouldShow() then CreateUI() end
-	RefreshVisibility()
+
+	Search.ApplyDesign()
+	Search.Layout()
 end
 
-function WildMaps:RebuildMapSearchIndex()
-	index = nil
-	indexTime = nil
-end
-
-if WorldMapFrame ~= nil then
-	WorldMapFrame:HookScript("OnShow", function()
-		if WorldMapFrame ~= nil then
-			if frame == nil and Enabled() and ShouldShow() then CreateUI() end
-			RefreshVisibility()
-		end
-	end)
-	WorldMapFrame:HookScript("OnHide", function()
-		HideDropdown()
-	end)
-	WorldMapFrame:HookScript("OnSizeChanged", function()
-		Layout()
-	end)
-	if WorldMapFrame.ScrollContainer ~= nil then
-		WorldMapFrame.ScrollContainer:HookScript("OnSizeChanged", function()
-			Layout()
-		end)
-	end
-	if hooksecurefunc ~= nil then
-		if WorldMapFrame.OnMapChanged ~= nil then
-			hooksecurefunc(WorldMapFrame, "OnMapChanged", function()
-				HideDropdown()
-				if box ~= nil then box:SetText("") end
-				RefreshVisibility()
-			end)
-		end
-		if WorldMapFrame.OnFrameSizeChanged ~= nil then
-			hooksecurefunc(WorldMapFrame, "OnFrameSizeChanged", function()
-				Layout()
-			end)
-		end
-	end
-end
-
-local events = CreateFrame("Frame")
-if events.RegisterEvent ~= nil then
-	events:RegisterEvent("PLAYER_LOGIN")
-	events:RegisterEvent("PLAYER_ENTERING_WORLD")
-	events:RegisterEvent("TAXIMAP_OPENED")
-end
-events:SetScript("OnEvent", function(_, event)
-	if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
-		if index ~= nil and index.flightsReady ~= true then index = nil end
-		WildMaps:RefreshMapSearch()
-	elseif event == "TAXIMAP_OPENED" then
-		index = nil
-	end
-end)
+local loader = CreateFrame("Frame")
+WildMaps:RegisterEvent(loader, "PLAYER_LOGIN")
+loader:SetScript("OnEvent", function() Search.Create() end)
+WildMaps.ProfileTable("MapSearch", Search)

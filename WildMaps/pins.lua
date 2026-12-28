@@ -724,6 +724,10 @@ for mapID, list in pairs(piers) do
 end
 
 local dungeons = {}
+function WildMaps:GetDungeonEntries()
+	return dungeons
+end
+
 local function AddDungeon(info, positions)
 	local forever = WildMaps:IsForever()
 	local era = WildMaps:GetFlavor() == "era"
