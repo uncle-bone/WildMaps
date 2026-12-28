@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: WildMaps
 ## Notes: A world map of your own: Terrain, Painted and Nintendo 3D map looks, with quest areas and markers, Questie and addon pins, Polestar routes, and every dungeon, raid and town service. /wildmaps
-## Version: 1.5.2
+## Version: 1.5.3
 ## Category: Map
 ## OptionalDeps: AzerothCompendium, WildMapsData
 ## DefaultState: enabled
@@ -76,6 +76,7 @@ instanceoverlay.lua
 mapframe.lua
 editmode.lua
 widgets.lua
+mapsearch.lua
 mapmenu.lua
 simpleframe.lua
 coords.lua
@@ -97,6 +98,6 @@ data\forever\minimapcoarse.lua
 data\forever\extraart.lua
 citylabels.lua
 debug.lua
+commdebug.lua
 importexport.lua
-mapsearch.lua
 settings.lua
