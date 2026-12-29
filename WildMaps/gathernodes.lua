@@ -703,16 +703,17 @@ function GatherNodes.OnUpdate(_, elapsed)
 		return
 	end
 
+	if GatherNodes.CanScan() then
+		GatherNodes.UpdateScan()
+		GatherNodes.UpdateIcons()
+
+		return
+	end
+
 	updateElapsed = updateElapsed + (elapsed or 0)
 	if updateElapsed < 0.05 then return end
 	updateElapsed = 0
-
-	if GatherNodes.CanScan() then
-		GatherNodes.UpdateScan()
-	else
-		GatherNodes.UpdateHover()
-	end
-
+	GatherNodes.UpdateHover()
 	GatherNodes.UpdateIcons()
 end
 

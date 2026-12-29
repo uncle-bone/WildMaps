@@ -415,11 +415,15 @@ local function UpdatePinStateKey()
 end
 
 local lastPinsCheck = 0
+local lastPinArtW, lastPinArtH
 UpdatePins = function(force)
 	if pinSet == nil or shownInfo == nil or art == nil then return end
+	local artW, artH = art:GetWidth() or 0, art:GetHeight() or 0
 	local now = GetTime()
-	if not force and lastPinKey ~= nil and now - lastPinsCheck < 0.5 then return end
+	local sizeChanged = artW ~= lastPinArtW or artH ~= lastPinArtH
+	if not force and not sizeChanged and lastPinKey ~= nil and now - lastPinsCheck < 0.5 then return end
 	lastPinsCheck = now
+	lastPinArtW, lastPinArtH = artW, artH
 	local key = UpdatePinStateKey()
 	if key == lastPinKey then return end
 	lastPinKey = key
@@ -1151,6 +1155,8 @@ end
 local function HideWorldVisuals()
 	world.active = false
 	world.key = nil
+	world.fullRefreshAt = nil
+	world.mapID = nil
 	world.interiorKey = nil
 	world.count = 0
 	world.arrowX, world.arrowY, world.arrowFacing = nil, nil, nil
@@ -1161,8 +1167,19 @@ local function HideWorldVisuals()
 	world.rects = {}
 end
 
+local WORLD_CONTEXT_INTERVAL = 0.2
+
 RefreshWorld = function()
 	if InInstance() then return end
+	if world.active and world.fullRefreshAt ~= nil and GetTime() - world.fullRefreshAt < WORLD_CONTEXT_INTERVAL then
+		if world.mapID ~= nil then
+			local px, py = GetPlayerZonePos(world.mapID)
+			if px ~= nil and py ~= nil then world.px, world.py = px, py end
+		end
+		UpdateWorldArrow(world.aw or view.baseW, world.ah or view.baseH)
+		return
+	end
+	world.fullRefreshAt = GetTime()
 	local ctx = ResolveWorldContext()
 	if ctx == nil then
 		if world.active or (frame ~= nil and frame:IsShown()) then HideOverlay() end
@@ -1185,6 +1202,7 @@ RefreshWorld = function()
 	if changed then
 		world.key = stateKey
 		world.interiorKey = ctx.interiorKey
+		world.mapID = ctx.mapID
 		local width, height
 		if ctx.artKind == "painted" then
 			width, height = ctx.entry.layer.layerWidth, ctx.entry.layer.layerHeight
@@ -1280,8 +1298,8 @@ local function ReleaseRoutePosition()
 	if D4.ReleaseInstancePosition ~= nil then D4:ReleaseInstancePosition(MINIMAP_ROUTE_OWNER) end
 end
 
-HideMinimapRoute = function()
-	if SetRouteTickerRunning ~= nil then SetRouteTickerRunning(false) end
+HideMinimapRoute = function(keepTicker)
+	if not keepTicker then SetRouteTickerRunning(false) end
 	if routeDots ~= nil then
 		for i = 1, #routeDots do
 			if routeDots[i]:IsShown() then routeDots[i]:Hide() end
@@ -1310,15 +1328,15 @@ local function BuildMinimapRouteState(info, routeInst)
 end
 
 UpdateMinimapRoute = function()
-		if not Enabled() or not MinimapRouteEnabled() or not InInstance() or Minimap == nil or (WildMaps.IsInstanceOverlayShown ~= nil and WildMaps:IsInstanceOverlayShown())
-
+	if not Enabled() or not MinimapRouteEnabled() or not InInstance() or Minimap == nil or (WildMaps.IsInstanceOverlayShown ~= nil and WildMaps:IsInstanceOverlayShown())
 		or (WildMaps.GetConfig ~= nil and WildMaps:GetConfig("INSTANCEPINS_ROUTE", true) == false) then
 		HideMinimapRoute()
 		return
 	end
+	SetRouteTickerRunning(true)
 	local levels, instanceMapID = GetInstanceArt()
 	if levels == nil then
-		HideMinimapRoute()
+		HideMinimapRoute(true)
 		return
 	end
 	local index = selected[instanceMapID] or (D4.GetDefaultInstanceFloorIndex ~= nil and D4:GetDefaultInstanceFloorIndex(levels) or 1)
@@ -1327,32 +1345,32 @@ UpdateMinimapRoute = function()
 	if nextIndex ~= nil and levels[nextIndex] ~= nil then index = nextIndex end
 	local info = levels[index]
 	if info == nil then
-		HideMinimapRoute()
+		HideMinimapRoute(true)
 		return
 	end
 	local routeInst = type(info.inst) == "table" and info.inst.id or info.instanceID or instanceMapID
 	local state = BuildMinimapRouteState(info, routeInst)
 	if state == nil then
-		HideMinimapRoute()
+		HideMinimapRoute(true)
 		return
 	end
 	local bounds = WildMaps.GetInstanceArtBounds ~= nil and WildMaps:GetInstanceArtBounds(info.file or info.key) or nil
 	if bounds == nil then
-		HideMinimapRoute()
+		HideMinimapRoute(true)
 		return
 	end
 	local instID = bounds[1] or routeInst
 	local wx, wy = nil, nil
 	if WildMaps.GetLiveInstancePosition ~= nil then wx, wy = WildMaps:GetLiveInstancePosition(MINIMAP_ROUTE_OWNER, instID, true) end
 	if wx == nil or wy == nil then
-		HideMinimapRoute()
+		HideMinimapRoute(true)
 		return
 	end
 	routeKey = tostring(instanceMapID) .. ":" .. tostring(info.key)
 	local width = Minimap:GetWidth() or 0
 	local yards = WildMaps.GetMinimapYards ~= nil and WildMaps:GetMinimapYards() or nil
 	if width <= 0 or yards == nil or yards <= 0 then
-		HideMinimapRoute()
+		HideMinimapRoute(true)
 		return
 	end
 	local scale = width / yards
@@ -1422,7 +1440,6 @@ UpdateMinimapRoute = function()
 	elseif marker ~= nil and marker:IsShown() then
 		marker:Hide()
 	end
-	SetRouteTickerRunning(true)
 end
 
 local function EnsureRouteTicker()
@@ -1671,9 +1688,11 @@ events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
 		if UpdateAutoOpen ~= nil then UpdateAutoOpen() end
 	end
-	if not IsOpenWanted() then return end
-	lastPinKey = nil
-	Refresh()
+	if IsOpenWanted() then
+		lastPinKey = nil
+		Refresh()
+	end
+	if UpdateMinimapRoute ~= nil then UpdateMinimapRoute() end
 end)
 
 if EnsureRouteTicker ~= nil then EnsureRouteTicker() end
