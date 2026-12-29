@@ -734,8 +734,14 @@ local function ActivateResult(item, skipWaypoint)
 	local wantWp = not skipWaypoint and WildMaps:GetConfig("SEARCHSETWAYPOINT", true) == true
 	if wantWp and item.x ~= nil and item.y ~= nil and WildMaps.SetTrackedWaypoint ~= nil then
 		local ok = WildMaps:SetTrackedWaypoint(item.mapID, item.x, item.y)
-		if ok and SOUNDKIT ~= nil and SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON ~= nil and PlaySound ~= nil then
-			PlaySound(SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON)
+		if ok then
+			if WildMaps:GetConfig("NAVONWAYPOINT", true) == true and WildMaps.StartNavRoute ~= nil then
+				WildMaps:StartNavRoute(item.mapID, item.x, item.y, item.name)
+			end
+
+			if SOUNDKIT ~= nil and SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON ~= nil and PlaySound ~= nil then
+				PlaySound(SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON)
+			end
 		end
 	end
 
@@ -929,7 +935,9 @@ function Search.Layout()
 	if frame == nil then return end
 	local isEditing = WildMaps.IsMapEditMode ~= nil and WildMaps:IsMapEditMode()
 	local instShown = WildMaps.IsInstanceMapShown ~= nil and WildMaps:IsInstanceMapShown()
-	local visible = WildMaps.IsMapEditElementVisible ~= nil and WildMaps:IsMapEditElementVisible(Search.element) or true
+	local enabled = WildMaps:GetConfig("SEARCHWIDGET", false) == true
+	local visible = enabled
+	if visible and WildMaps.IsMapEditElementVisible ~= nil then visible = WildMaps:IsMapEditElementVisible(Search.element) end
 	if WildMaps.IsModuleEnabled ~= nil and not WildMaps:IsModuleEnabled("NAVIGATION") then visible = false end
 	if instShown and not isEditing then visible = false end
 	frame:SetShown(visible)

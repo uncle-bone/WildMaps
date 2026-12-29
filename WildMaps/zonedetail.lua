@@ -1203,7 +1203,16 @@ function preload.Prewarm()
 	end
 
 	preload.Start(UIParent)
-	preload.frame:SetScript("OnUpdate", function() preload.Step(2) end)
+	preload.frame:SetScript("OnUpdate", function()
+		if debugprofilestop ~= nil then
+			local deadline = debugprofilestop() + 1
+			repeat
+				if preload.Step(1) then return end
+			until debugprofilestop() >= deadline
+		else
+			preload.Step(1)
+		end
+	end)
 end
 
 local function Preload()

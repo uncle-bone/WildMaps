@@ -496,11 +496,21 @@ function WildMaps:GetLegacyProgressVersion()
 	return Legacy.version or 0
 end
 
+local refreshPending = false
 function Legacy.Invalidate()
 	Legacy.cache = {}
 	Legacy.dungeonState = nil
 	Legacy.version = (Legacy.version or 0) + 1
-	if WildMaps.RefreshZoneInfo ~= nil and WorldMapFrame ~= nil and WorldMapFrame:IsShown() then WildMaps:RefreshZoneInfo() end
+	if WildMaps.RefreshZoneInfo == nil or WorldMapFrame == nil or not WorldMapFrame:IsShown() or refreshPending then return end
+	if C_Timer ~= nil and C_Timer.After ~= nil then
+		refreshPending = true
+		C_Timer.After(0.5, function()
+			refreshPending = false
+			if WorldMapFrame ~= nil and WorldMapFrame:IsShown() then WildMaps:RefreshZoneInfo() end
+		end)
+	else
+		WildMaps:RefreshZoneInfo()
+	end
 end
 
 Legacy.frame = CreateFrame("Frame")

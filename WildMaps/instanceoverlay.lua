@@ -46,6 +46,7 @@ local ROUTE_DOT_SPACING = 9
 local ROUTE_MAX_DOTS = 160
 
 local RefreshWorld, LayoutWorldArt, UpdateMinimapRoute, HideMinimapRoute, UpdateAutoOpen, HideOverlay
+local SetRouteTickerRunning
 local SelectLevel, Refresh, UpdatePins, UpdatePosition
 
 local function IsSecret(v)
@@ -413,8 +414,12 @@ local function UpdatePinStateKey()
 	return format("%s|%d|%d|%d|%s|%s|%s", shownInfo.key, art:GetWidth() or 0, art:GetHeight() or 0, #rows, table.concat(flags), patrolKey, routeKey)
 end
 
-UpdatePins = function()
+local lastPinsCheck = 0
+UpdatePins = function(force)
 	if pinSet == nil or shownInfo == nil or art == nil then return end
+	local now = GetTime()
+	if not force and lastPinKey ~= nil and now - lastPinsCheck < 0.5 then return end
+	lastPinsCheck = now
 	local key = UpdatePinStateKey()
 	if key == lastPinKey then return end
 	lastPinKey = key
@@ -459,7 +464,11 @@ end
 local function UpdateHeader()
 	if frame == nil or shownLevels == nil or shownIndex == nil or shownInfo == nil then return end
 	if shownInfo.worldMode then
-		frame.title:SetText(tostring(shownInfo.title or shownInfo.instance or ""))
+		local worldTitle = tostring(shownInfo.title or shownInfo.instance or "")
+		if frame.titleText ~= worldTitle then
+			frame.titleText = worldTitle
+			frame.title:SetText(worldTitle)
+		end
 		frame.floorLabel:SetShown(false)
 		frame.floorPrev:SetShown(false)
 		frame.floorNext:SetShown(false)
@@ -472,13 +481,20 @@ local function UpdateHeader()
 	if label ~= "" and label ~= instanceName then
 		title = instanceName .. " - " .. label
 	end
-	frame.title:SetText(title)
+	if frame.titleText ~= title then
+		frame.titleText = title
+		frame.title:SetText(title)
+	end
 	local many = #levels > 1
 	frame.floorLabel:SetShown(many)
 	frame.floorPrev:SetShown(many)
 	frame.floorNext:SetShown(many)
 	if many then
-		frame.floorLabel:SetText(string.format("%d/%d", shownIndex, #levels))
+		local floorText = string.format("%d/%d", shownIndex, #levels)
+		if frame.floorText ~= floorText then
+			frame.floorText = floorText
+			frame.floorLabel:SetText(floorText)
+		end
 	end
 end
 
@@ -1265,6 +1281,7 @@ local function ReleaseRoutePosition()
 end
 
 HideMinimapRoute = function()
+	if SetRouteTickerRunning ~= nil then SetRouteTickerRunning(false) end
 	if routeDots ~= nil then
 		for i = 1, #routeDots do
 			if routeDots[i]:IsShown() then routeDots[i]:Hide() end
@@ -1405,12 +1422,14 @@ UpdateMinimapRoute = function()
 	elseif marker ~= nil and marker:IsShown() then
 		marker:Hide()
 	end
+	SetRouteTickerRunning(true)
 end
 
 local function EnsureRouteTicker()
 	if routeTicker ~= nil then return routeTicker end
 	routeTicker = CreateFrame("Frame")
 	routeTicker.elapsed = 0
+	routeTicker:Hide()
 	routeTicker:SetScript("OnUpdate", function(self, elapsed)
 		self.elapsed = self.elapsed + elapsed
 		if self.elapsed < ROUTE_UPDATE_INTERVAL then return end
@@ -1418,6 +1437,19 @@ local function EnsureRouteTicker()
 		if UpdateMinimapRoute ~= nil then UpdateMinimapRoute() end
 	end)
 	return routeTicker
+end
+
+SetRouteTickerRunning = function(running)
+	local ticker = EnsureRouteTicker()
+	if ticker == nil then return end
+	if running then
+		if not ticker:IsShown() then
+			ticker.elapsed = 0
+			ticker:Show()
+		end
+	elseif ticker:IsShown() then
+		ticker:Hide()
+	end
 end
 
 function WildMaps:RefreshInstanceOverlayMinimapRoute()

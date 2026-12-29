@@ -1515,7 +1515,7 @@ AddDungeon(
 		["maxLevel"] = 60,
 	},
 	{
-		[2482] = {0.890, 0.320},
+		[2482] = {0.853, 0.330},
 	}
 )
 
@@ -3067,6 +3067,7 @@ local function ToggleWaypoint(mapID, entry, displayEntry)
 	if IsEntryWaypoint(mapID, entry) then
 		if WildMaps:IsWaypointTracked() then
 			WildMaps:ClearUserWaypoint()
+			if WildMaps.StopNavRoute ~= nil then WildMaps:StopNavRoute() end
 			waypointEntry = nil
 			waypointKey = nil
 			WildMaps:SetWaypointTracked(false)
@@ -3091,6 +3092,11 @@ local function ToggleWaypoint(mapID, entry, displayEntry)
 	waypointEntry = entry
 	waypointKey = GetWaypointKey()
 	WildMaps:SetWaypointPinIcon(PinCache.BuildWaypointIconSpec(displayEntry or entry))
+	if WildMaps:GetConfig("NAVONWAYPOINT", true) == true and WildMaps.StartNavRoute ~= nil then
+		local title = (displayEntry and displayEntry.name) or entry.name
+		WildMaps:StartNavRoute(mapID, entry.x, entry.y, title)
+	end
+
 	PlayWaypointSound("UI_MAP_WAYPOINT_SUPER_TRACK_ON")
 end
 

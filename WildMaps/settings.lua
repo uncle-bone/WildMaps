@@ -1142,8 +1142,17 @@ function WildMaps:InitSetting()
 		MAUTTAB["PRESETSHOWN"] = true
 	end
 
+	if not isFirstUse and MAUTTAB["SEARCHWIDGET"] == nil then MAUTTAB["SEARCHWIDGET"] = true end
+
 	WildMaps:SetVersion()
 	WildMaps:SetAppendTab(MAUTTAB)
+	local importBtn = nil
+	WildMaps:InitLanguage({
+		["getDB"] = function() return MAUTTAB end,
+		["onChange"] = function()
+			if importBtn ~= nil then importBtn:SetText(WildMaps:Trans("LID_IMPORTEXPORT")) end
+		end,
+	})
 	maset = WildMaps:CreateUIWindow({
 		["name"] = "WildMapsSettings",
 		["pTab"] = {"CENTER"},
@@ -1201,7 +1210,7 @@ function WildMaps:InitSetting()
 	local canImport = WildMaps:CanImportExport()
 	maset:AddSearch({["rightInset"] = canImport and 128 or 0})
 	if canImport then
-		local importBtn = CreateFrame("Button", "WildMapsSettingsImportExport", maset.header, "UIPanelButtonTemplate")
+		importBtn = CreateFrame("Button", "WildMapsSettingsImportExport", maset.header, "UIPanelButtonTemplate")
 		importBtn:SetSize(120, 22)
 		importBtn:SetPoint("RIGHT", maset.header, "RIGHT", -2, 1)
 		importBtn:SetText(WildMaps:Trans("LID_IMPORTEXPORT"))
@@ -2398,10 +2407,10 @@ function WildMaps:InitSetting()
 	if WildMaps.RefreshMapSearch ~= nil then
 		AddCategory("MAPSEARCH", 2, "LID_SEARCHWIDGET", "2026-12-28")
 		local refreshSearch = function() WildMaps:RefreshMapSearch() end
-		AddTooltip(AddCheckbox("SEARCHWIDGET", true, refreshSearch, nil, "2026-12-28"), "LID_SEARCHWIDGET", "LID_SEARCHWIDGETDESC")
+		AddTooltip(AddCheckbox("SEARCHWIDGET", false, refreshSearch, nil, "2026-12-28"), "LID_SEARCHWIDGET", "LID_SEARCHWIDGETDESC")
 		Requires(AddDropdown("SEARCHWIDGETMODE", "BAR", {
-			{["value"] = "BAR", ["label"] = WildMaps:Trans("LID_SEARCHMODE_BAR")},
-			{["value"] = "BUTTON", ["label"] = WildMaps:Trans("LID_SEARCHMODE_BUTTON")},
+			{["value"] = "BAR", ["label"] = "LID_SEARCHMODE_BAR"},
+			{["value"] = "BUTTON", ["label"] = "LID_SEARCHMODE_BUTTON"},
 		}, refreshSearch, nil, "2026-12-28"), "SEARCHWIDGET")
 		AddTooltip(Requires(AddCheckbox("SEARCHSETWAYPOINT", true, nil, nil, "2026-12-28"), "SEARCHWIDGET"), "LID_SEARCHSETWAYPOINT", "LID_SEARCHSETWAYPOINTDESC")
 	end
@@ -2413,9 +2422,25 @@ function WildMaps:InitSetting()
 	Requires(AddSlider("WAYPOINTFADERADIUS", 15, 5, 100, 5, nil, nil, "2026-11-30"), "WAYPOINTFADE")
 	if (C_Navigation and C_Navigation.GetDistance) or WorldMapPin_GetDistance then
 		AddDropdown("WAYPOINTDISTANCE", "METERS", {
-			{["value"] = "METERS", ["label"] = WildMaps:Trans("LID_DISTANCEMETERS")},
-			{["value"] = "YARDS", ["label"] = WildMaps:Trans("LID_DISTANCEYARDS")}
+			{["value"] = "METERS", ["label"] = "LID_DISTANCEMETERS"},
+			{["value"] = "YARDS", ["label"] = "LID_DISTANCEYARDS"}
 		})
+	end
+
+	if WildMaps.RefreshNavWidget ~= nil then
+		AddCategory("NAVROUTE", 2, "LID_NAV_TITLE", "2026-12-29")
+		if maset.AddWarningBanner ~= nil then
+			maset:AddWarningBanner({
+				["title"] = "LID_NAV_IMMERSION_TITLE",
+				["text"] = "LID_NAV_IMMERSION_WARN",
+			})
+		end
+		local refreshNav = function() WildMaps:RefreshNavWidget() end
+		AddTooltip(AddCheckbox("NAVENABLED", false, refreshNav, "LID_NAVENABLED", "2026-12-29"), "LID_NAVENABLED", "LID_NAVENABLEDDESC")
+		AddTooltip(Requires(AddCheckbox("NAVONWAYPOINT", true, refreshNav, "LID_NAVONWAYPOINT", "2026-12-29"), "NAVENABLED"), "LID_NAVONWAYPOINT", "LID_NAVONWAYPOINTDESC")
+		AddTooltip(Requires(AddCheckbox("NAVMAPROUTE", true, refreshNav, "LID_NAVMAPROUTE", "2026-12-29"), "NAVENABLED"), "LID_NAVMAPROUTE", "LID_NAVMAPROUTEDESC")
+		AddTooltip(Requires(AddCheckbox("NAVHIGHLIGHTTAXI", true, refreshNav, "LID_NAVHIGHLIGHTTAXI", "2026-12-29"), "NAVENABLED"), "LID_NAVHIGHLIGHTTAXI", "LID_NAVHIGHLIGHTTAXIDESC")
+		AddTooltip(Requires(AddCheckbox("NAVAUTOFLY", false, refreshNav, "LID_NAVAUTOFLY", "2026-12-29"), "NAVENABLED"), "LID_NAVAUTOFLY", "LID_NAVAUTOFLYDESC")
 	end
 
 	AddCategory("GENERAL", 1, nil, nil, "LID_MODGENERALDESC", nil, nil, "Interface\\Icons\\Trade_Engineering", "LID_NAV_ADDON")
@@ -2426,10 +2451,10 @@ function WildMaps:InitSetting()
 			["added"] = ADDED_1202,
 			["value"] = WildMaps:GetDesign(),
 			["choices"] = {
-				{["value"] = "modern", ["label"] = WildMaps:Trans("LID_DESIGNMODERN")},
-				{["value"] = "materialdark", ["label"] = WildMaps:Trans("LID_DESIGNMATERIALDARK")},
-				{["value"] = "materiallight", ["label"] = WildMaps:Trans("LID_DESIGNMATERIALLIGHT")},
-				{["value"] = "forever", ["label"] = WildMaps:Trans("LID_DESIGNFOREVER")},
+				{["value"] = "modern", ["label"] = "LID_DESIGNMODERN"},
+				{["value"] = "materialdark", ["label"] = "LID_DESIGNMATERIALDARK"},
+				{["value"] = "materiallight", ["label"] = "LID_DESIGNMATERIALLIGHT"},
+				{["value"] = "forever", ["label"] = "LID_DESIGNFOREVER"},
 			},
 			["func"] = function(value) WildMaps:SetDesign(value) end
 		})

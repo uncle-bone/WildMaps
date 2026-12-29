@@ -694,13 +694,18 @@ function GatherNodes.UpdateIcons()
 	end
 end
 
-function GatherNodes.OnUpdate()
+local updateElapsed = 0
+function GatherNodes.OnUpdate(_, elapsed)
 	if not GatherNodes.IsEnabled() then
 		GatherNodes.Clear()
 		GatherNodes.overlay:Hide()
 
 		return
 	end
+
+	updateElapsed = updateElapsed + (elapsed or 0)
+	if updateElapsed < 0.05 then return end
+	updateElapsed = 0
 
 	if GatherNodes.CanScan() then
 		GatherNodes.UpdateScan()

@@ -2216,6 +2216,7 @@ function WildMaps:RefreshQuestGivers()
 	QG.sourceGiversKey = nil
 	QG.minimapCacheKey = nil
 	lastCollect = 0
+	elapsedTime = 0.25
 	QG.HidePins()
 end
 
@@ -4273,6 +4274,245 @@ function WildMaps:OnIgnoredQuestTitleLoaded(questID)
 		ui.titleRefreshPending = false
 		QG.RefreshIgnoredWindow()
 	end
+end
+
+QG.TYPE_OPTIONS = {
+	{
+		id = "normal",
+		key = "QUESTGIVERNORMAL",
+		default = true,
+		label = "LID_QUESTTYPENORMAL",
+		file = ICON_FILE,
+	},
+	{
+		id = "dungeon",
+		key = "QUESTGIVERDUNGEON",
+		default = true,
+		label = "LID_QUESTTYPEDUNGEON",
+		fileKey = "QUEST_DUNGEON_START_ICON",
+		file = "Interface\\AddOns\\WildMaps\\media\\quest_dungeon_start",
+	},
+	{
+		id = "raid",
+		key = "QUESTGIVERRAID",
+		default = true,
+		label = "LID_QUESTTYPERAID",
+		fileKey = "QUEST_RAID_START_ICON",
+		file = "Interface\\AddOns\\WildMaps\\media\\quest_raid_start",
+	},
+	{
+		id = "event",
+		key = "QUESTGIVEREVENT",
+		default = false,
+		label = "LID_QUESTTYPEEVENT",
+		fileKey = "QUEST_EVENT_START_ICON",
+		file = "Interface\\AddOns\\WildMaps\\media\\quest_event_start",
+	},
+	{
+		id = "daily",
+		key = "QUESTGIVERDAILY",
+		default = false,
+		label = "LID_QUESTTYPEDAILY",
+		file = REPEATABLE_FILE,
+	},
+	{
+		id = "rep",
+		key = "QUESTGIVERREP",
+		default = false,
+		label = "LID_QUESTTYPEREP",
+		atlas = {QG.REPEATABLE_TOOLTIP_ATLAS},
+		file = REPEATABLE_FILE,
+	},
+	{
+		id = "pvp",
+		key = "QUESTGIVERPVP",
+		default = false,
+		label = "LID_QUESTTYPEPVP",
+		fileKey = "QUEST_PVP_START_ICON",
+		file = "Interface\\AddOns\\WildMaps\\media\\quest_pvp_start",
+	},
+	{
+		id = "cloth",
+		key = "QUESTGIVERCLOTH",
+		default = false,
+		label = "LID_QUESTTYPECLOTH",
+		fileKey = "QUEST_CLOTH_START_ICON",
+		file = "Interface\\AddOns\\WildMaps\\media\\quest_cloth_start",
+	},
+}
+
+function QG.GetTypeOption(opt)
+	return WildMaps:GetConfig(opt.key, opt.default) == true
+end
+
+function QG.IsOnlyType(targetKey)
+	if targetKey == nil then return false end
+	local matched = false
+	for _, opt in ipairs(QG.TYPE_OPTIONS) do
+		local on = QG.GetTypeOption(opt)
+		if opt.key == targetKey then
+			if not on then return false end
+			matched = true
+		elseif on then
+			return false
+		end
+	end
+
+	return matched
+end
+
+function QG.EnsurePinsEnabled()
+	MAUTTAB = MAUTTAB or {}
+	local changed = false
+	if MAUTTAB["QUESTGIVERWORLDMAPPINS_ENABLED"] == false then
+		WildMaps:SV(MAUTTAB, "QUESTGIVERWORLDMAPPINS_ENABLED", true)
+		if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox("QUESTGIVERWORLDMAPPINS_ENABLED", true) end
+		changed = true
+	end
+
+	if WildMaps.GetPinScopeSetting ~= nil and not WildMaps:GetPinScopeSetting("QUESTGIVERWORLDMAPPINS", true, false) and not WildMaps:GetPinScopeSetting("QUESTGIVERWORLDMAPPINS", true, true) then
+		if WildMaps.KeepPinAzerothState ~= nil then WildMaps:KeepPinAzerothState("QUESTGIVERWORLDMAPPINS", true) end
+		WildMaps:SV(MAUTTAB, "QUESTGIVERWORLDMAPPINS", true)
+		if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox("QUESTGIVERWORLDMAPPINS", true) end
+		changed = true
+	end
+
+	if changed and WildMaps.RefreshPinToggleIcons ~= nil then WildMaps:RefreshPinToggleIcons() end
+end
+
+function QG.ApplyTypeValues(values, ensureOn)
+	MAUTTAB = MAUTTAB or {}
+	for _, opt in ipairs(QG.TYPE_OPTIONS) do
+		local value = values[opt.key] == true
+		WildMaps:SV(MAUTTAB, opt.key, value)
+		if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox(opt.key, value) end
+	end
+
+	if ensureOn then QG.EnsurePinsEnabled() end
+	WildMaps:RefreshQuestGivers()
+end
+
+function QG.SoloTypeOption(opt)
+	if QG.IsOnlyType(opt.key) then
+		local restore = QG.soloTarget == opt.key and QG.soloRestore or nil
+		QG.soloRestore = nil
+		QG.soloTarget = nil
+		if restore ~= nil then
+			local anyOn = false
+			for _, item in ipairs(QG.TYPE_OPTIONS) do
+				if restore[item.key] == true then anyOn = true end
+			end
+
+			QG.ApplyTypeValues(restore, anyOn)
+		else
+			WildMaps:ResetQuestGiverTypeDefaults()
+		end
+
+		return
+	end
+
+	if QG.soloRestore == nil or not QG.IsOnlyType(QG.soloTarget) then
+		local snapshot = {}
+		for _, item in ipairs(QG.TYPE_OPTIONS) do
+			snapshot[item.key] = QG.GetTypeOption(item)
+		end
+
+		QG.soloRestore = snapshot
+	end
+
+	QG.soloTarget = opt.key
+	local only = {}
+	for _, item in ipairs(QG.TYPE_OPTIONS) do
+		only[item.key] = item.key == opt.key
+	end
+
+	QG.ApplyTypeValues(only, true)
+end
+
+function QG.ToggleTypeOption(opt, mouseButton)
+	if mouseButton == "RightButton" then
+		QG.SoloTypeOption(opt)
+
+		return
+	end
+
+	QG.soloRestore = nil
+	QG.soloTarget = nil
+	MAUTTAB = MAUTTAB or {}
+	local target = not QG.GetTypeOption(opt)
+	WildMaps:SV(MAUTTAB, opt.key, target)
+	if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox(opt.key, target) end
+	if target then QG.EnsurePinsEnabled() end
+	WildMaps:RefreshQuestGivers()
+end
+
+function QG.SetAllTypeOptions(value)
+	QG.soloRestore = nil
+	QG.soloTarget = nil
+	local target = value == true
+	local values = {}
+	for _, opt in ipairs(QG.TYPE_OPTIONS) do
+		values[opt.key] = target
+	end
+
+	QG.ApplyTypeValues(values, target)
+end
+
+function WildMaps:ResetQuestGiverTypeDefaults()
+	QG.soloRestore = nil
+	QG.soloTarget = nil
+	MAUTTAB = MAUTTAB or {}
+	for _, opt in ipairs(QG.TYPE_OPTIONS) do
+		MAUTTAB[opt.key] = nil
+		if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox(opt.key, opt.default) end
+	end
+
+	WildMaps:RefreshQuestGivers()
+end
+
+function WildMaps:GetQuestGiverMenuNodes()
+	local out = {}
+	for _, opt in ipairs(QG.TYPE_OPTIONS) do
+		local cur = opt
+		tinsert(out, {
+			id = cur.id,
+			key = cur.key,
+			label = cur.label,
+			atlas = cur.atlas,
+			file = cur.fileKey ~= nil and WildMaps[cur.fileKey] or cur.file,
+			rightClick = true,
+			getChecked = function() return QG.GetTypeOption(cur) end,
+			toggle = function(mouseButton) QG.ToggleTypeOption(cur, mouseButton) end,
+		})
+	end
+
+	tinsert(out, {divider = true})
+	tinsert(out, {
+		id = "showall",
+		label = "LID_SHOWALL",
+		action = true,
+		toggle = function() QG.SetAllTypeOptions(true) end,
+	})
+	tinsert(out, {
+		id = "hideall",
+		label = "LID_HIDEALL",
+		action = true,
+		toggle = function() QG.SetAllTypeOptions(false) end,
+	})
+	tinsert(out, {
+		id = "defaults",
+		label = "LID_DEFAULTS",
+		action = true,
+		toggle = function() WildMaps:ResetQuestGiverTypeDefaults() end,
+	})
+	tinsert(out, {divider = true})
+	tinsert(out, {
+		id = "onlyhint",
+		label = "LID_QUESTTYPEONLYHINT",
+		hint = true,
+	})
+
+	return out
 end
 
 WildMaps.ProfileTable("QG", QG)
