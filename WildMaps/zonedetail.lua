@@ -3278,6 +3278,72 @@ function MinimapLayer.GetTerrainShare(tilePixels, start, finish)
 	return (tilePixels - start) / (finish - start)
 end
 
+local function DetailOwnMaskRect(mapID, detail)
+	local space = container and container.space or WORLD
+	local continentID = GetContinent(mapID)
+	local source = continentID and SPACE_OF[continentID] == space and MinimapLayer.GetSources(continentID)[1]
+	local transform = source and MinimapLayer.GetTransform(source)
+	if transform == nil then return nil end
+	local cl, cr, ct, cb = C_Map.GetMapRectOnMap(mapID, space)
+	if cl == nil or cr <= cl or cb <= ct then return nil end
+	local u1, v1 = MinimapLayer.ToWorld(transform, detail[2], detail[3])
+	local u2, v2 = MinimapLayer.ToWorld(transform, detail[2] - 1024, detail[3] - 1024)
+	local left, right = math.min(u1, u2), math.max(u1, u2)
+	local top, bottom = math.min(v1, v2), math.max(v1, v2)
+	if right <= left or bottom <= top then return nil end
+	local fx = math.max(0, math.min(1, (cl - left) / (right - left)))
+	local fy = math.max(0, math.min(1, (ct - top) / (bottom - top)))
+	local fw = math.max(0, math.min(1, (cr - cl) / (right - left)))
+	local fh = math.max(0, math.min(1, (cb - ct) / (bottom - top)))
+	if fw <= 0 or fh <= 0 then return nil end
+
+	return fx, fy, fw, fh
+end
+
+local function SyncDetailOwnMask(detail, mapID, useOwn)
+	local frame = detail.frame
+	if frame == nil then return end
+	local own = frame.ownMask
+	if not useOwn then
+		if own ~= nil and frame.ownMaskOn then
+			RemoveMapMask(frame.texture, own)
+			frame.ownMaskOn = nil
+		end
+		frame.ownMaskKey = nil
+
+		return
+	end
+
+	if own == nil then
+		own = frame:CreateMaskTexture()
+		own.mapMaskGroup = mapID
+		SetMapMaskTexture(own, MASK_PATH .. "city_" .. mapID, "CLAMPTOBLACKADDITIVE")
+		frame.ownMask = own
+	end
+
+	local frameWidth, frameHeight = frame:GetWidth(), frame:GetHeight()
+	local key = format("%s:%s:%s:%.1f:%.1f", tostring(mapID), tostring(frame.host), tostring(frame.placement), frameWidth or 0, frameHeight or 0)
+	if frame.ownMaskKey == key then return end
+	frame.ownMaskKey = key
+	local fx, fy, fw, fh = DetailOwnMaskRect(mapID, detail)
+	if fx == nil or frameWidth == nil or frameHeight == nil or frameWidth <= 0 or frameHeight <= 0 then
+		if frame.ownMaskOn then
+			RemoveMapMask(frame.texture, own)
+			frame.ownMaskOn = nil
+		end
+
+		return
+	end
+
+	own:ClearAllPoints()
+	own:SetPoint("TOPLEFT", frame, "TOPLEFT", fx * frameWidth, -fy * frameHeight)
+	own:SetSize(fw * frameWidth, fh * frameHeight)
+	if not frame.ownMaskOn then
+		AddMapMask(frame.texture, own)
+		frame.ownMaskOn = true
+	end
+end
+
 function MinimapLayer.UpdateCityDetail(force)
 	local host = WorldMapFrame:GetMapID()
 	local scroll = WorldMapFrame.ScrollContainer
@@ -3305,15 +3371,17 @@ function MinimapLayer.UpdateCityDetail(force)
 		local onCityMap = host == mapID
 		local embedded = embeddedStyle and city and city.frame:IsShown()
 		local detailStyle = GetStyle(mapID)
-		local canShow = supported and detailStyle ~= "MAP" and width > 0 and height > 0 and (onCityMap or embedded or world and city and city.count > 0)
+		local canShow = supported and detailStyle ~= "MAP" and width > 0 and height > 0 and (onCityMap or embedded or world)
 		local level = embedded and city.frame:GetFrameLevel() + 4
 		if canShow and MinimapLayer.ShowCityDetail(mapID, detail, host, width, height, level) then
-			local mask = (embedded or world and not onCityMap) and city and city.masked and city.mask or nil
+			local worldMask = world and not onCityMap
+			local mask = (embedded or worldMask) and city and city.masked and city.mask or nil
 			if detail.frame.cityMask ~= mask then
 				if detail.frame.cityMask then RemoveMapMask(detail.frame.texture, detail.frame.cityMask) end
 				if mask then AddMapMask(detail.frame.texture, mask) end
 				detail.frame.cityMask = mask
 			end
+			SyncDetailOwnMask(detail, mapID, worldMask and mask == nil and (city == nil or city.count == 0))
 
 			if detailStyle == "TERRAIN" then
 				alpha = MinimapLayer.maxAlpha
@@ -3328,6 +3396,7 @@ function MinimapLayer.UpdateCityDetail(force)
 		if detail.frame then
 			detail.frame:SetAlpha(alpha)
 			detail.frame:SetShown(alpha > 0)
+			if alpha <= 0 then SyncDetailOwnMask(detail, mapID, false) end
 		end
 
 		if onCityMap and alpha >= MinimapLayer.maxAlpha then MinimapLayer.cityDetailHost = host end
