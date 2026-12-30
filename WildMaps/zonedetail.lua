@@ -1820,6 +1820,28 @@ local function Layout(mapID, width, height)
 end
 
 local MinimapLayer
+local function DetailFrameLevel(extra)
+	local level = extra or 0
+	local child = WorldMapFrame and WorldMapFrame.ScrollContainer and WorldMapFrame.ScrollContainer.Child
+	if child ~= nil then level = math.max(level, child:GetFrameLevel() + FRAME_LEVEL_OFFSET + 8) end
+	if MinimapLayer.frame ~= nil then level = math.max(level, MinimapLayer.frame:GetFrameLevel() + 1) end
+	if MinimapLayer.caveFrame ~= nil then level = math.max(level, MinimapLayer.caveFrame:GetFrameLevel() + 1) end
+	if MinimapLayer.buildingFrame ~= nil then level = math.max(level, MinimapLayer.buildingFrame:GetFrameLevel() + 1) end
+	if WorldMapFrame ~= nil and WorldMapFrame.EnumeratePinsByTemplate ~= nil then
+		for pin in WorldMapFrame:EnumeratePinsByTemplate("MapExplorationPinTemplate") do
+			level = math.max(level, pin:GetFrameLevel() + 1)
+		end
+	end
+
+	return level
+end
+local function SyncCityDetailLevels()
+	local level = DetailFrameLevel()
+	for _, detail in pairs(UNDERGROUND) do
+		local frame = detail.frame
+		if frame ~= nil and frame:GetFrameLevel() ~= level then frame:SetFrameLevel(level) end
+	end
+end
 local function SyncBlizzardArt()
 	local mapID = WorldMapFrame:GetMapID()
 	local cityDetail = MinimapLayer.cityDetailHost ~= nil and MinimapLayer.cityDetailHost == mapID
@@ -1864,6 +1886,7 @@ local function SyncBlizzardArt()
 		if MinimapLayer.caveFrame and MinimapLayer.caveFrame:GetFrameLevel() ~= interiorBase + 1 then MinimapLayer.caveFrame:SetFrameLevel(interiorBase + 1) end
 		if MinimapLayer.buildingFrame and MinimapLayer.buildingFrame:GetFrameLevel() ~= interiorBase + 2 then MinimapLayer.buildingFrame:SetFrameLevel(interiorBase + 2) end
 	end
+	SyncCityDetailLevels()
 
 	if container == nil then return end
 	if not hide and not container.blizzardHidden then
@@ -3254,7 +3277,8 @@ function MinimapLayer.ShowCityDetail(mapID, detail, host, width, height, level)
 		frame.host, frame.width, frame.height = host, width, height
 	end
 
-	frame:SetFrameLevel(level or child:GetFrameLevel() + FRAME_LEVEL_OFFSET + 8)
+	local detailLevel = DetailFrameLevel(level)
+	if frame:GetFrameLevel() ~= detailLevel then frame:SetFrameLevel(detailLevel) end
 
 	return true
 end
