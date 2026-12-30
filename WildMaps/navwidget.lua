@@ -29,8 +29,9 @@ local LEG_COLORS = {
 }
 
 local function GetNavPalette()
-	if WildMaps.GetUIDesignPalette ~= nil then
-		local ok, pal = pcall(WildMaps.GetUIDesignPalette, WildMaps)
+	if WildMaps.GetUIPalette ~= nil then
+		local design = WildMaps.GetDesign ~= nil and WildMaps:GetDesign() or nil
+		local ok, pal = pcall(WildMaps.GetUIPalette, WildMaps, design)
 		if ok and type(pal) == "table" then return pal end
 	end
 
@@ -79,6 +80,8 @@ local function FormatLegAction(leg)
 end
 
 function NavWidget:IsEnabled()
+	if WildMaps.IsModuleEnabled ~= nil and not WildMaps:IsModuleEnabled("NAVIGATION") then return false end
+
 	return WildMaps:GetConfig("NAVENABLED", false) == true
 end
 
@@ -87,7 +90,9 @@ function NavWidget:IsMapOverlayEnabled()
 end
 
 function NavWidget:SyncOptions()
-	if WildMaps.NavSetOption == nil then return end
+	if WildMaps.NavSetOption == nil or not self:IsEnabled() then return end
+	local state = WildMaps.NavGetState ~= nil and WildMaps:NavGetState() or nil
+	if state ~= nil and state.owner ~= nil and state.owner ~= "WildMaps" then return end
 	WildMaps:NavSetOption("highlightTaxi", WildMaps:GetConfig("NAVHIGHLIGHTTAXI", true) == true)
 	WildMaps:NavSetOption("autoFly", WildMaps:GetConfig("NAVAUTOFLY", false) == true)
 end

@@ -3,9 +3,12 @@ local Services = {
 	pinsKey = "NPCSERVICEWORLDMAPPINS",
 	minimapKey = "NPCSERVICEMINIMAPPINS",
 	allClassesKey = "NPCSERVICEALLCLASSES",
+	patrolPathKey = "NPCSERVICEPATROLPATH",
+	patrolMoveKey = "NPCSERVICEPATROLMOVE",
 	version = 0,
 	worldCache = {},
 	minimapCache = {},
+	patrolCache = {},
 	mapEntriesWorld = {entries = {}},
 	mapEntriesMinimap = {entries = {}},
 	primaryByMask = {},
@@ -390,6 +393,18 @@ Services.tree = {
 				file = "Interface\\Icons\\INV_Chest_Cloth_17",
 				ringedIfFile = true,
 				ringColor = {0.75, 0.42, 1},
+			},
+			{
+				id = "battlemaster",
+				key = "NPCSERVICE_BATTLEMASTER",
+				bit = 512,
+				maskSlot = 2,
+				priority = 11,
+				default = false,
+				added = "2026-12-30",
+				label = "LID_NPCSERVICE_BATTLEMASTER",
+				atlas = {"Battlemaster"},
+				file = "Interface\\Minimap\\Tracking\\BattleMaster",
 			},
 			{
 				id = "anvil",
@@ -855,7 +870,19 @@ function Services.SetNodeBoth(node, value)
 		WildMaps:SV(MAUTTAB, node.minimapKey or (node.key .. "_MINIMAP"), target)
 	end
 
-	if target and not WildMaps:GetPinScopeSetting(Services.pinsKey, true, false) then WildMaps:SV(MAUTTAB, Services.pinsKey, true) end
+	if target then
+		if MAUTTAB[Services.pinsKey .. "_ENABLED"] == false then
+			WildMaps:SV(MAUTTAB, Services.pinsKey .. "_ENABLED", true)
+			if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox(Services.pinsKey .. "_ENABLED", true) end
+		end
+
+		if not WildMaps:GetPinScopeSetting(Services.pinsKey, true, false) then WildMaps:SV(MAUTTAB, Services.pinsKey, true) end
+		if WildMaps:GetConfig(Services.minimapKey, true) ~= true then
+			WildMaps:SV(MAUTTAB, Services.minimapKey, true)
+			if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox(Services.minimapKey, true) end
+		end
+	end
+
 	WildMaps:RefreshNpcServices()
 end
 
@@ -863,20 +890,29 @@ function Services.GetCreatureName(npcID, fallback)
 	if type(npcID) ~= "number" or npcID <= 0 then return fallback end
 	local cached = Services.localNames[npcID]
 	if cached ~= nil then return cached end
-	if Services.missingNames[npcID] then return fallback end
+	local retryAt = Services.missingNames[npcID]
+	if retryAt ~= nil and GetTime() < retryAt then return fallback end
 	if IsInInstance ~= nil and IsInInstance() then return fallback end
 	if C_TooltipInfo ~= nil and C_TooltipInfo.GetHyperlink ~= nil then
 		local ok, data = pcall(C_TooltipInfo.GetHyperlink, "unit:Creature-0-0-0-0-" .. npcID .. "-0000000000")
-		local line = ok and type(data) == "table" and data.lines and data.lines[1] or nil
-		local text = line and line.leftText
-		if type(text) == "string" and text ~= "" and (issecretvalue == nil or not issecretvalue(text)) and text ~= RETRIEVING_DATA and text ~= RETRIEVING_ITEM_INFO then
-			Services.localNames[npcID] = text
+		if ok and type(data) == "table" and Services.CanRead(data) then
+			local lines = data.lines
+			if type(lines) == "table" and Services.CanRead(lines) then
+				local line = lines[1]
+				if type(line) == "table" and Services.CanRead(line) then
+					local text = line.leftText
+					if type(text) == "string" and (issecretvalue == nil or not issecretvalue(text)) and text ~= "" and text ~= RETRIEVING_DATA and text ~= RETRIEVING_ITEM_INFO then
+						Services.localNames[npcID] = text
+						Services.missingNames[npcID] = nil
 
-			return text
+						return text
+					end
+				end
+			end
 		end
 	end
 
-	Services.missingNames[npcID] = true
+	Services.missingNames[npcID] = GetTime() + 5
 
 	return fallback
 end
@@ -1498,6 +1534,70 @@ function WildMaps:GetNpcServiceEventsSignature()
 	return Services.GetEventsSignature()
 end
 
+function WildMaps:IsNpcServicePatrolPathEnabled()
+	return WildMaps:GetConfig(Services.patrolPathKey, true) == true
+end
+
+function WildMaps:IsNpcServicePatrolMoveEnabled()
+	return WildMaps:GetConfig(Services.patrolMoveKey, true) == true
+end
+
+function WildMaps:GetNpcServicePatrolPaths(mapID, npcID)
+	if mapID == nil or npcID == nil or npcID <= 0 then return nil end
+	local all = WildMaps.NPCSERVICEPATHS
+	if type(all) ~= "table" then return nil end
+	local mapPaths = all[mapID]
+	if type(mapPaths) ~= "table" then return nil end
+	local raw = mapPaths[npcID]
+	if type(raw) ~= "table" or #raw == 0 then return nil end
+	local cache = Services.patrolCache
+	if cache.data ~= all then
+		wipe(cache)
+		cache.data = all
+	end
+	local mapCache = cache[mapID]
+	if mapCache == nil then
+		mapCache = {}
+		cache[mapID] = mapCache
+	end
+	local decoded = mapCache[npcID]
+	if decoded ~= nil then return decoded or nil end
+	decoded = {}
+	for _, poly in ipairs(raw) do
+		local loopFlag = poly[1] == 1
+		local packedPts = poly[2]
+		if type(packedPts) == "table" and #packedPts >= 2 then
+			local pts = {}
+			for _, p in ipairs(packedPts) do
+				tinsert(pts, {math.floor(p / 1000) / 1000, (p % 1000) / 1000})
+			end
+			local segs = {}
+			local total = 0
+			local n = #pts
+			local count = loopFlag and n or (n - 1)
+			for i = 1, count do
+				local a = pts[i]
+				local b = pts[(i % n) + 1]
+				local dx, dy = b[1] - a[1], b[2] - a[2]
+				local len = math.sqrt(dx * dx + dy * dy)
+				segs[i] = len
+				total = total + len
+			end
+			if total > 0 then
+				tinsert(decoded, {
+					loop = loopFlag,
+					points = pts,
+					segs = segs,
+					total = total,
+				})
+			end
+		end
+	end
+	mapCache[npcID] = #decoded > 0 and decoded or false
+
+	return mapCache[npcID] or nil
+end
+
 function WildMaps:GetNpcServicesWorldState(mapID)
 	if mapID == nil or not WildMaps:NpcServicesPinsEnabled(false, mapID) then return "" end
 	local activeMask1, activeMask2 = Services.GetActiveMask(false)
@@ -1505,10 +1605,15 @@ function WildMaps:GetNpcServicesWorldState(mapID)
 	local faction = Services.GetPlayerFaction() or ""
 	local classFile = Services.GetPlayerClass() or ""
 	local allClasses = WildMaps:GetConfig(Services.allClassesKey, false) and "1" or "0"
-	local oneMap = WildMaps.IsOneMap ~= nil and WildMaps:IsOneMap() and WildMaps.IsZoneDetailArtFull ~= nil and WildMaps:IsZoneDetailArtFull() and "1" or "0"
+	local patrolPath = WildMaps:IsNpcServicePatrolPathEnabled() and "1" or "0"
+	local patrolMove = WildMaps:IsNpcServicePatrolMoveEnabled() and "1" or "0"
+	local oneMap = WildMaps.IsOneMap ~= nil and WildMaps:IsOneMap() and WildMaps.IsZoneDetailArtFull ~= nil and WildMaps:IsZoneDetailArtFull()
+	local space = oneMap and WildMaps.GetZoneDetailSpace ~= nil and (WildMaps:GetZoneDetailSpace(mapID) or 0) or 0
+	local sources = oneMap and WildMaps.GetZoneDetailSources ~= nil and WildMaps:GetZoneDetailSources() or nil
+	local sourceCount = type(sources) == "table" and #sources or 0
 	local eventSig = Services.GetEventsSignature()
 
-	return format("%d:%d:%s:%s:%s:%s:%s:%d", activeMask1, activeMask2, faction, classFile, allClasses, oneMap, eventSig, Services.version)
+	return format("%d:%d:%s:%s:%s:%s:%s:%d:%d:%d:%s:%d", activeMask1, activeMask2, faction, classFile, allClasses, patrolPath, patrolMove, oneMap and 1 or 0, space, sourceCount, eventSig, Services.version)
 end
 
 function WildMaps:GetNpcServicesMinimapState()
@@ -1561,7 +1666,7 @@ function WildMaps:GetNpcServiceWorldItems(mapID)
 
 	local oneMap = WildMaps.IsOneMap ~= nil and WildMaps:IsOneMap() and WildMaps.IsZoneDetailMap ~= nil and WildMaps:IsZoneDetailMap(mapID) == true and (WildMaps.IsZoneDetailArtFull == nil or WildMaps:IsZoneDetailArtFull())
 	if oneMap and C_Map ~= nil and C_Map.GetMapRectOnMap ~= nil then
-		local space = WildMaps:GetZoneDetailSpace()
+		local space = WildMaps:GetZoneDetailSpace(mapID)
 		local hostLeft, hostRight, hostTop, hostBottom = 0, 1, 0, 1
 		if mapID ~= space then hostLeft, hostRight, hostTop, hostBottom = C_Map.GetMapRectOnMap(mapID, space) end
 		if hostLeft ~= nil and hostRight > hostLeft and hostBottom > hostTop then

@@ -63,14 +63,16 @@ end
 
 function WildMaps:GetGuildPinScopeSetting(azeroth)
 	if WildMaps:GetConfig("GUILDMEMBERPINS", true) ~= true then return false end
-	local zone = MAUTTAB["GUILDMEMBERPINS_ZONE"] ~= false
+	local db = type(MAUTTAB) == "table" and MAUTTAB or nil
+	local zone = db == nil or db["GUILDMEMBERPINS_ZONE"] ~= false
 	if not azeroth then return zone end
-	if MAUTTAB["GUILDMEMBERPINS_AZEROTH"] == nil then return WildMaps:GetPinAzerothDefault("GUILDMEMBERPINS", zone) end
+	if db == nil or db["GUILDMEMBERPINS_AZEROTH"] == nil then return WildMaps:GetPinAzerothDefault("GUILDMEMBERPINS", zone) end
 
-	return MAUTTAB["GUILDMEMBERPINS_AZEROTH"] == true
+	return db["GUILDMEMBERPINS_AZEROTH"] == true
 end
 
 function WildMaps:SetGuildPinScopeShown(azeroth, value)
+	if type(MAUTTAB) ~= "table" then MAUTTAB = {} end
 	local zone, az = WildMaps:GetGuildPinScopeSetting(false), WildMaps:GetGuildPinScopeSetting(true)
 	if azeroth then
 		az = value == true

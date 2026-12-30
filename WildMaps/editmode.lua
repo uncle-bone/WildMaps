@@ -571,7 +571,7 @@ function EditMode.CreateChoiceRow(panel, labelKey, choice)
 	row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	row.label:SetPoint("LEFT", row, "LEFT", 0, 0)
 	row.label:SetText(WildMaps:Trans(labelKey))
-	if not WildMaps:IsGamepadUI() and DoesTemplateExist ~= nil and DoesTemplateExist(EditMode.dropdownTemplate) then
+	if not WildMaps:IsGamepadUI() and not WildMaps:IsForever() and DoesTemplateExist ~= nil and DoesTemplateExist(EditMode.dropdownTemplate) then
 		row.dropdown = true
 		row.button = CreateFrame("DropdownButton", nil, row, EditMode.dropdownTemplate)
 		row.button:SetWidth(EditMode.dropdownWidth)
@@ -833,7 +833,15 @@ function WildMaps:SetMapEditMode(active)
 		if element.OnEditMode ~= nil then element.OnEditMode(EditMode.active) end
 	end
 
-	if not EditMode.active and EditMode.panel ~= nil then EditMode.panel:Hide() end
+	if not EditMode.active then
+		if EditMode.guides ~= nil then
+			EditMode.guides.drag = nil
+			EditMode.guides:Hide()
+		end
+
+		if EditMode.panel ~= nil then EditMode.panel:Hide() end
+	end
+
 	EditMode.UpdateGrid()
 end
 

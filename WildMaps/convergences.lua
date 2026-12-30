@@ -1848,7 +1848,9 @@ function Convergence.GetVariantName(variant)
 end
 
 function Convergence.GetVariantIcon(variant)
-	local atlas = Convergence.factionAtlas[UnitFactionGroup("player")] or Convergence.factionAtlas.Alliance
+	local faction = UnitFactionGroup and UnitFactionGroup("player") or nil
+	if Convergence.IsSecret(faction) then faction = nil end
+	local atlas = (faction ~= nil and Convergence.factionAtlas[faction]) or Convergence.factionAtlas.Alliance
 	if Convergence.atlasKnown[atlas] == nil then Convergence.atlasKnown[atlas] = WildMaps.AtlasExists ~= nil and WildMaps:AtlasExists(atlas) == true end
 	if Convergence.atlasKnown[atlas] then return atlas end
 	local icon = nil
@@ -1869,11 +1871,15 @@ function Convergence.GetLineVariant(text, names)
 end
 
 function Convergence.GetDataVariant(data)
-	if type(data) ~= "table" or type(data.lines) ~= "table" then return nil end
+	if type(data) ~= "table" or Convergence.IsSecret(data) or (canaccesstable ~= nil and not canaccesstable(data)) then return nil end
+	local lines = data.lines
+	if type(lines) ~= "table" or Convergence.IsSecret(lines) or (canaccesstable ~= nil and not canaccesstable(lines)) then return nil end
 	local names = Convergence.GetNames()
-	for _, line in ipairs(data.lines) do
-		local variant = Convergence.GetLineVariant(line.leftText, names)
-		if variant ~= nil then return variant end
+	for _, line in ipairs(lines) do
+		if type(line) == "table" and not Convergence.IsSecret(line) and (canaccesstable == nil or canaccesstable(line)) then
+			local variant = Convergence.GetLineVariant(line.leftText, names)
+			if variant ~= nil then return variant end
+		end
 	end
 
 	return nil
@@ -2132,8 +2138,16 @@ function Convergence.ReportReceived()
 end
 
 function Convergence.OnAddonMessage(prefix, message, sender)
+	if Convergence.IsSecret(prefix, message, sender) then return end
 	if prefix ~= Convergence.prefix or type(message) ~= "string" or type(sender) ~= "string" then return end
-	if Convergence.IsSecret(prefix, message, sender) or WildMaps.Comm.IsSelf(sender) then return end
+	local comm = WildMaps.Comm
+	if comm ~= nil then
+		if comm.IsSelfSender ~= nil then
+			if comm.IsSelfSender(sender) then return end
+		elseif comm.IsSelf ~= nil and comm.IsSelf(sender) then
+			return
+		end
+	end
 	if message == "Q" then
 		Convergence.Reply(sender)
 
@@ -2404,7 +2418,19 @@ end
 
 function Convergence.OnScanUpdate()
 	local scan = Convergence.scan
-	if scan == nil or Convergence.IsScanBlocked() or C_Map.GetBestMapForUnit("player") ~= scan.mapID then
+	local curMap = C_Map.GetBestMapForUnit("player")
+	if scan == nil or Convergence.IsScanBlocked() or (IsInInstance ~= nil and select(1, IsInInstance())) or Convergence.IsSecret(curMap) or curMap ~= scan.mapID then
+		Convergence.StopScan()
+
+		return
+	end
+
+	local zoom = Minimap:GetZoom()
+	local width, height = Minimap:GetSize()
+	local centerX, centerY = Minimap:GetCenter()
+	local wx, wy = UnitPosition("player")
+	local facing = GetPlayerFacing ~= nil and GetPlayerFacing() or 0
+	if Convergence.IsSecret(zoom, width, height, centerX, centerY, wx, wy, facing) or zoom ~= scan.zoom or width ~= scan.width or height ~= scan.height or centerX ~= scan.centerX or centerY ~= scan.centerY or wx == nil or wy == nil or math.abs(wx - scan.wx) > 2 or math.abs(wy - scan.wy) > 2 or math.abs(facing - scan.facing) > 0.08 then
 		Convergence.StopScan()
 
 		return
@@ -2432,11 +2458,18 @@ function Convergence.StartScan(mapID, wx, wy, zoom)
 	local width, height = Minimap:GetSize()
 	local centerX, centerY = Minimap:GetCenter()
 	local scale = Minimap:GetEffectiveScale()
-	if width == nil or height == nil or centerX == nil or centerY == nil or scale == nil or scale <= 0 then return end
+	local facing = GetPlayerFacing ~= nil and GetPlayerFacing() or 0
+	if width == nil or height == nil or centerX == nil or centerY == nil or scale == nil or Convergence.IsSecret(width, height, centerX, centerY, scale, facing) or scale <= 0 then return end
 	local radius = math.min(width, height) / 2
 	local count = math.floor(radius / Convergence.coarseStep)
 	Convergence.scan = {
 		mapID = mapID,
+		wx = wx,
+		wy = wy,
+		zoom = zoom,
+		width = width,
+		height = height,
+		facing = facing,
 		centerX = centerX,
 		centerY = centerY,
 		scale = scale,
@@ -2476,7 +2509,7 @@ function Convergence.MaybeScan()
 end
 
 function Convergence.OnMinimapMouseover(tooltip)
-	if not WildMaps:IsForever() or Minimap == nil or tooltip == nil then return end
+	if not WildMaps:IsForever() or Minimap == nil or tooltip == nil or (tooltip.IsForbidden ~= nil and tooltip:IsForbidden()) then return end
 	local now = GetTime()
 	if now - Convergence.lastHover < Convergence.hoverInterval then return end
 	Convergence.lastHover = now
@@ -2487,8 +2520,8 @@ function Convergence.OnMinimapMouseover(tooltip)
 	if mapID == nil or Convergence.IsSecret(mapID) then return end
 	local centerX, centerY = Minimap:GetCenter()
 	local scale = Minimap:GetEffectiveScale()
-	if centerX == nil or centerY == nil or scale == nil or scale <= 0 then return end
 	local cursorX, cursorY = GetCursorPosition()
+	if centerX == nil or centerY == nil or scale == nil or cursorX == nil or cursorY == nil or Convergence.IsSecret(centerX, centerY, scale, cursorX, cursorY) or scale <= 0 then return end
 	local x, y, rect = Convergence.GetOffsetMapPos(mapID, cursorX / scale - centerX, cursorY / scale - centerY)
 	if x == nil then return end
 	Convergence.AddSample(mapID, variant, x, y, rect)
@@ -2576,7 +2609,9 @@ end
 function WildMaps:GetConvergencePins(mapID)
 	if mapID == nil then return nil end
 	Convergence.MergeWowhead()
-	local variant = Convergence.factions[UnitFactionGroup("player")]
+	local faction = UnitFactionGroup and UnitFactionGroup("player") or nil
+	if Convergence.IsSecret(faction) then faction = nil end
+	local variant = faction ~= nil and Convergence.factions[faction] or nil
 	local rect = WildMaps.GetMapRect ~= nil and WildMaps.GetMapRect(mapID) or nil
 	local list = {}
 	if WildMaps.CONVERGENCES[mapID] ~= nil then

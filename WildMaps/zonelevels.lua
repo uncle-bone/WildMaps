@@ -380,12 +380,17 @@ function ZoneInfo.GetLabelContent()
 	local label = ZoneInfo.label
 	if label == nil or MAP_AREA_LABEL_TYPE == nil or label.labelInfoByType == nil or label.GetHighestPriorityLabelInfo == nil then return nil end
 	local info = label:GetHighestPriorityLabelInfo()
-	if info == nil or info.name == nil or info.name == "" or info == label.labelInfoByType[MAP_AREA_LABEL_TYPE.AREA_NAME] then return nil end
+	if info == nil or info == label.labelInfoByType[MAP_AREA_LABEL_TYPE.AREA_NAME] then return nil end
+	local name = info.name
+	if name == nil or WildMaps:IsSecret(name) or type(name) ~= "string" or name == "" then return nil end
 	local description = info.description
-	if type(description) == "function" then description = description() end
-	if type(description) ~= "string" or description == "" then return ZoneInfo.Colorize(info.name, info.nameColor), "" end
+	if type(description) == "function" then
+		local ok, res = pcall(description)
+		description = ok and res or nil
+	end
+	if WildMaps:IsSecret(description) or type(description) ~= "string" or description == "" then return ZoneInfo.Colorize(name, info.nameColor), "" end
 
-	return ZoneInfo.Colorize(info.name, info.nameColor), ZoneInfo.Colorize(description, info.descriptionColor)
+	return ZoneInfo.Colorize(name, info.nameColor), ZoneInfo.Colorize(description, info.descriptionColor)
 end
 
 function ZoneInfo.GetSample()
@@ -423,9 +428,10 @@ function ZoneInfo.OnLeave(frame)
 	ZoneInfo.Refresh()
 end
 
-function ZoneInfo.UpdateMouse(frame, zoneID)
+function ZoneInfo.UpdateMouse(frame, zoneID, modOn)
 	local editMode = WildMaps.IsMapEditMode ~= nil and WildMaps:IsMapEditMode()
-	local canHover = not editMode and zoneID ~= nil and WildMaps.HasLegacyProgress ~= nil and WildMaps:HasLegacyProgress(zoneID)
+	local legacyOn = modOn ~= false and WildMaps:GetConfig("LEGACYPROGRESS", true) ~= false
+	local canHover = not editMode and legacyOn and zoneID ~= nil and WildMaps.HasLegacyProgress ~= nil and WildMaps:HasLegacyProgress(zoneID)
 	ZoneInfo.zoneID = canHover and zoneID or nil
 	if InCombatLockdown ~= nil and InCombatLockdown() and frame:IsProtected() then return end
 	frame:EnableMouse(canHover == true)
@@ -463,13 +469,16 @@ function ZoneInfo.Update()
 		if sameCursor and now - quick.time < ZoneInfo.quickRecheck then
 			local label = ZoneInfo.label
 			local labelInfo = label and label.GetHighestPriorityLabelInfo and label:GetHighestPriorityLabelInfo()
-			if quick.label == labelInfo and quick.name == (labelInfo and labelInfo.name) and quick.mapID == WorldMapFrame:GetMapID() then return end
+			local curName = labelInfo and labelInfo.name
+			if WildMaps:IsSecret(curName) then curName = nil end
+			if quick.label == labelInfo and quick.name == curName and quick.mapID == WorldMapFrame:GetMapID() then return end
 		end
 	end
 
 	local label = ZoneInfo.label
 	local labelInfo = label and label.GetHighestPriorityLabelInfo and label:GetHighestPriorityLabelInfo()
 	local labelName = labelInfo and labelInfo.name
+	if WildMaps:IsSecret(labelName) then labelName = nil end
 	local mapID = WorldMapFrame:GetMapID()
 	local container = WorldMapFrame.ScrollContainer
 	quick.cursorX, quick.cursorY, quick.mapID, quick.label, quick.name, quick.time = cursorX, cursorY, mapID, labelInfo, labelName, now
@@ -482,7 +491,7 @@ function ZoneInfo.Update()
 	local zoneID = nil
 	if title == nil then title, body, zoneID = ZoneInfo.GetZoneContent(mapID, x, y) end
 	body = body or ""
-	ZoneInfo.UpdateMouse(frame, zoneID)
+	ZoneInfo.UpdateMouse(frame, zoneID, modOn)
 	if WildMaps.IsMapEditElementVisible ~= nil and not WildMaps:IsMapEditElementVisible(ZoneInfo.element) then
 		ZoneInfo.key = nil
 		frame:Hide()
@@ -491,6 +500,8 @@ function ZoneInfo.Update()
 	end
 
 	if WildMaps.IsMapEditMode ~= nil and WildMaps:IsMapEditMode() then title, body = ZoneInfo.GetSample() end
+	if WildMaps:IsSecret(title) then title = nil end
+	if WildMaps:IsSecret(body) then body = "" end
 	local align = WildMaps.GetMapEditAlign ~= nil and WildMaps:GetMapEditAlign(ZoneInfo.element) or "LEFT"
 	local key = format("%s|%s|%s", tostring(title), body, align)
 	if ZoneInfo.key == key then return end

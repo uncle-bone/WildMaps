@@ -247,14 +247,14 @@ function QG.ReadLog(force)
 	if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
 		for index = 1, C_QuestLog.GetNumQuestLogEntries() or 0 do
 			local info = C_QuestLog.GetInfo(index)
-			if info and not info.isHeader and info.questID then
+			if info and not info.isHeader and info.questID and not WildMaps:IsSecret(info.questID) then
 				inLog[info.questID] = true
 				local done = C_QuestLog.IsComplete and C_QuestLog.IsComplete(info.questID)
 				if done == nil then done = info.isComplete end
-				local ready = done == true or done == 1
+				local ready = not WildMaps:IsSecret(done) and (done == true or done == 1)
 				if ready then complete[info.questID] = true end
 				local title = info.title
-				if type(title) == "string" and title ~= "" and not WildMaps:IsSecret(title) then
+				if type(title) == "string" and not WildMaps:IsSecret(title) and title ~= "" then
 					local key = string.lower(title)
 					local prev = QG.logByTitle[key]
 					if prev == nil or (ready and not prev.ready) then
@@ -272,18 +272,18 @@ function QG.ReadLog(force)
 	elseif GetNumQuestLogEntries and GetQuestLogTitle then
 		for index = 1, GetNumQuestLogEntries() or 0 do
 			local title, level, _, isHeader, _, isComplete, _, questID = GetQuestLogTitle(index)
-			if not isHeader and questID then
+			if not isHeader and questID and not WildMaps:IsSecret(questID) then
 				inLog[questID] = true
-				local ready = isComplete == 1 or isComplete == true
+				local ready = not WildMaps:IsSecret(isComplete) and (isComplete == 1 or isComplete == true)
 				if ready then complete[questID] = true end
-				if type(title) == "string" and title ~= "" and not WildMaps:IsSecret(title) then
+				if type(title) == "string" and not WildMaps:IsSecret(title) and title ~= "" then
 					local key = string.lower(title)
 					local prev = QG.logByTitle[key]
 					if prev == nil or (ready and not prev.ready) then
 						QG.logByTitle[key] = {
 							["questID"] = questID,
 							["title"] = title,
-							["level"] = type(level) == "number" and level or nil,
+							["level"] = type(level) == "number" and not WildMaps:IsSecret(level) and level or nil,
 							["ready"] = ready
 						}
 					end
@@ -336,26 +336,72 @@ function QG.ReadSkills(force)
 	end
 end
 
-function QG.TracksLowLevelQuests()
-	if not C_Minimap then return false end
+function QG.FindLowLevelTrackingIndex()
+	if C_Minimap == nil or C_Minimap.GetNumTrackingTypes == nil or C_Minimap.GetTrackingInfo == nil then return nil end
 	local filterID = Enum and Enum.MinimapTrackingFilter and Enum.MinimapTrackingFilter.TrivialQuests
-	if filterID and C_Minimap.IsFilteredOut then return not C_Minimap.IsFilteredOut(filterID) end
-	if not C_Minimap.GetNumTrackingTypes or not C_Minimap.GetTrackingInfo then return false end
-	for index = 1, C_Minimap.GetNumTrackingTypes() do
+	local count = C_Minimap.GetNumTrackingTypes()
+	if type(count) ~= "number" or WildMaps:IsSecret(count) then return nil end
+	for index = 1, count do
 		local info = C_Minimap.GetTrackingInfo(index)
-		if info and info.active then
+		if type(info) == "table" and not WildMaps:IsSecret(info) and (canaccesstable == nil or canaccesstable(info)) then
 			local filter = filterID and C_Minimap.GetTrackingFilter and C_Minimap.GetTrackingFilter(index)
-			if (filter and filter.filterID == filterID) or info.name == MINIMAP_TRACKING_TRIVIAL_QUESTS then return true end
+			local filterMatch = type(filter) == "table" and not WildMaps:IsSecret(filter) and (canaccesstable == nil or canaccesstable(filter)) and not WildMaps:IsSecret(filter.filterID) and filter.filterID == filterID
+			local nameMatch = MINIMAP_TRACKING_TRIVIAL_QUESTS ~= nil and not WildMaps:IsSecret(info.name) and info.name == MINIMAP_TRACKING_TRIVIAL_QUESTS
+			if filterMatch or nameMatch then return index, info end
 		end
 	end
 
-	return false
+	return nil
+end
+
+function QG.TracksLowLevelQuests()
+	if C_Minimap ~= nil and C_Minimap.SetTracking ~= nil then
+		local idx, info = QG.FindLowLevelTrackingIndex()
+		if idx ~= nil and info ~= nil then
+			local filterID = Enum and Enum.MinimapTrackingFilter and Enum.MinimapTrackingFilter.TrivialQuests
+			if filterID ~= nil and C_Minimap.IsFilteredOut ~= nil then
+				local filtered = C_Minimap.IsFilteredOut(filterID)
+				if not WildMaps:IsSecret(filtered) and type(filtered) == "boolean" then return not filtered end
+			end
+
+			return not WildMaps:IsSecret(info.active) and info.active == true
+		end
+	end
+
+	return WildMaps:GetConfig("QUESTGIVERLOWLEVEL", false) == true
+end
+
+function WildMaps:IsLowLevelQuestsShown()
+	return QG.TracksLowLevelQuests()
+end
+
+function WildMaps:SetLowLevelQuestsShown(value, ensurePins)
+	local target = value == true
+	local idx = QG.FindLowLevelTrackingIndex()
+	local setViaBlizzard = false
+	if idx ~= nil and C_Minimap ~= nil and C_Minimap.SetTracking ~= nil then
+		setViaBlizzard = pcall(C_Minimap.SetTracking, idx, target) == true
+	end
+
+	if not setViaBlizzard then
+		MAUTTAB = MAUTTAB or {}
+		WildMaps:SV(MAUTTAB, "QUESTGIVERLOWLEVEL", target)
+	end
+
+	local effective = setViaBlizzard and QG.TracksLowLevelQuests() or target
+	if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox("QUESTGIVERLOWLEVEL", effective) end
+	if effective and ensurePins then QG.EnsurePinsEnabled() end
+	if WildMaps.RefreshPinToggleIcons ~= nil then WildMaps:RefreshPinToggleIcons() end
+	WildMaps:RefreshQuestGivers()
+	if WildMaps.InvalidateMapSearchQuests ~= nil then WildMaps:InvalidateMapSearchQuests() end
+	if WorldMapFrame ~= nil and WorldMapFrame:IsShown() then QG.Update() end
 end
 
 function QG.ReadPlayer()
 	player.showLowLevel = QG.TracksLowLevelQuests()
 	player.level = UnitLevel("player") or 1
 	local faction = UnitFactionGroup("player")
+	if WildMaps:IsSecret(faction) then faction = nil end
 	player.side = faction == "Alliance" and 1 or faction == "Horde" and 2 or 0
 	player.race = select(3, UnitRace("player"))
 	player.class = select(3, UnitClass("player"))
@@ -482,6 +528,7 @@ function QG.IsAvailable(questID, quest, giverSide)
 	if quest[15] and not QG.MeetsMaxRep(quest) then return false end
 	if quest[16] and QG.KnowsSpell(math.abs(quest[16])) ~= (quest[16] > 0) then return false end
 	if quest[17] and not inLog[quest[17]] then return false end
+	if quest[27] and QG.IsDone(quest[27]) then return false end
 
 	return true
 end
@@ -553,8 +600,9 @@ end
 function QG.IsShownOnMap(mapID)
 	if mapID == nil or C_Map.GetMapInfo(mapID) == nil then return false end
 	local profile = QG.GetQuestieProfile()
+	local questsEnabled = WildMaps.IsModuleEnabled == nil or WildMaps:IsModuleEnabled("QUESTS")
 	QG.showStarts = WildMaps:IsPinShownOnMap("QUESTGIVERWORLDMAPPINS", true, mapID) and not QG.QuestieShowsAllStarts(profile)
-	QG.showEnds = WildMaps:GetQuestTurnInDefault() and WildMaps:GetConfig("QUESTGIVERTURNIN", true) == true and not QG.QuestieShowsTurnIns(profile)
+	QG.showEnds = questsEnabled and WildMaps:GetQuestTurnInDefault() and WildMaps:GetConfig("QUESTGIVERTURNIN", true) == true and not QG.QuestieShowsTurnIns(profile)
 	if not QG.showStarts and not QG.showEnds then return false end
 
 	return #QG.GetSources(mapID) > 0
@@ -839,7 +887,7 @@ function QG.Collect(mapID)
 					spot.localY = localY
 					spot.x = x
 					spot.y = y
-					spot.quests = quests
+					spot.quests = spotQuests
 					spot.turnins = turnins
 					spots[#spots + 1] = spot
 				end
@@ -877,18 +925,19 @@ end
 function QG.GetTitle(questID, fallback)
 	if WildMaps.GetLocalizedQuestTitle ~= nil then return WildMaps:GetLocalizedQuestTitle(questID, fallback) end
 	local title = C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(questID)
-	if type(title) == "string" and title ~= "" and not WildMaps:IsSecret(title) then return title, true end
+	if type(title) == "string" and not WildMaps:IsSecret(title) and title ~= "" then return title, true end
 
 	return fallback, false
 end
 
 function QG.GetQuestColor(questID, quest)
+	if WildMaps.GetQuestTypeColor ~= nil then return WildMaps:GetQuestTypeColor(questID, quest) end
 	local kind = WildMaps:GetQuestPinKind(questID, quest, true)
 	local color = WildMaps.QUEST_KIND_COLORS and WildMaps.QUEST_KIND_COLORS[kind]
 	if color then return color end
 	if quest and QG.IsRepeatable(questID, quest) then return REPEATABLE_COLOR end
 
-	return nil
+	return WildMaps.QUEST_NORMAL_COLOR or "|cffffd100"
 end
 
 function QG.GetColoredTitle(questID, quest)
@@ -1003,7 +1052,7 @@ function QG.CollectInstanceNames(questIDs, skipNames)
 	return names
 end
 
-function QG.FormatPreQuestTags(questID, quest, ownKind)
+function QG.FormatPreQuestTags(questID, quest, ownKind, dimmed)
 	local entry = QG.GetChainInstanceInfo(questID, quest)
 	if entry == nil or entry.kind == 0 then return "" end
 	local skip = nil
@@ -1028,17 +1077,19 @@ function QG.FormatPreQuestTags(questID, quest, ownKind)
 	end
 
 	local dungeonNames = QG.CollectInstanceNames(entry.dungeons, used)
+	local dungeonColor = dimmed and WildMaps:DimColorHex(WildMaps.QUEST_DUNGEON_COLOR) or WildMaps.QUEST_DUNGEON_COLOR
+	local raidColor = dimmed and WildMaps:DimColorHex(WildMaps.QUEST_RAID_COLOR) or WildMaps.QUEST_RAID_COLOR
 	local tag = ""
 	if #dungeonNames > 0 then
-		tag = tag .. " " .. WildMaps.QUEST_DUNGEON_COLOR .. "(" .. WildMaps:Trans(PREQUEST_TAGS[1]) .. ": " .. table.concat(dungeonNames, ", ") .. ")|r"
+		tag = tag .. " " .. dungeonColor .. "(" .. WildMaps:Trans(PREQUEST_TAGS[1]) .. ": " .. table.concat(dungeonNames, ", ") .. ")|r"
 	elseif ownKind == nil and #entry.dungeons > 0 and #entry.raids == 0 then
-		tag = tag .. " " .. WildMaps.QUEST_DUNGEON_COLOR .. "(" .. WildMaps:Trans(PREQUEST_TAGS[1]) .. ")|r"
+		tag = tag .. " " .. dungeonColor .. "(" .. WildMaps:Trans(PREQUEST_TAGS[1]) .. ")|r"
 	end
 
 	if #raidNames > 0 then
-		tag = tag .. " " .. WildMaps.QUEST_RAID_COLOR .. "(" .. WildMaps:Trans(PREQUEST_TAGS[2]) .. ": " .. table.concat(raidNames, ", ") .. ")|r"
+		tag = tag .. " " .. raidColor .. "(" .. WildMaps:Trans(PREQUEST_TAGS[2]) .. ": " .. table.concat(raidNames, ", ") .. ")|r"
 	elseif ownKind == nil and #entry.raids > 0 then
-		tag = tag .. " " .. WildMaps.QUEST_RAID_COLOR .. "(" .. WildMaps:Trans(PREQUEST_TAGS[2]) .. ")|r"
+		tag = tag .. " " .. raidColor .. "(" .. WildMaps:Trans(PREQUEST_TAGS[2]) .. ")|r"
 	end
 
 	return tag
@@ -1075,12 +1126,12 @@ end
 function QG.GetFactionName(factionID)
 	if C_Reputation and C_Reputation.GetFactionDataByID then
 		local data = C_Reputation.GetFactionDataByID(factionID)
-		if data and type(data.name) == "string" and data.name ~= "" and not WildMaps:IsSecret(data.name) then return data.name end
+		if type(data) == "table" and not WildMaps:IsSecret(data) and (canaccesstable == nil or canaccesstable(data)) and type(data.name) == "string" and not WildMaps:IsSecret(data.name) and data.name ~= "" then return data.name end
 	end
 
 	if GetFactionInfoByID then
 		local name = GetFactionInfoByID(factionID)
-		if type(name) == "string" and name ~= "" and not WildMaps:IsSecret(name) then return name end
+		if type(name) == "string" and not WildMaps:IsSecret(name) and name ~= "" then return name end
 	end
 
 	return nil
@@ -1153,9 +1204,12 @@ QG.CHAIN_INDENT = "     "
 function QG.FormatFollowUpLine(questID, quest, indent)
 	if quest == nil then quest = INFO[questID] end
 	if quest == nil then return nil, true end
-	local colored, _, loaded = QG.GetColoredTitle(questID, quest)
+	local title, loaded = QG.GetTitle(questID, quest[3] or tostring(questID))
+	local level = QG.GetLevel(quest)
+	local formatted = WildMaps:FormatQuestTitle(questID, title, level, quest, true)
+	local tag = WildMaps:FormatQuestGroupSuffix(questID, quest, true) .. QG.FormatInstanceTags(questID, quest, true)
 
-	return (indent or QG.CHAIN_INDENT) .. colored .. QG.FormatInstanceTags(questID, quest), loaded
+	return (indent or QG.CHAIN_INDENT) .. formatted .. tag, loaded
 end
 
 function QG.HasFollowUps(questID)
@@ -1299,11 +1353,12 @@ function QG.AddQuestDetails(questID, quest)
 	QG.AddFollowUps(GameTooltip, questID, QG.INDENT, QG.CHAIN_INDENT)
 end
 
-function QG.FormatInstanceTags(questID, quest)
+function QG.FormatInstanceTags(questID, quest, dimmed)
 	local instanceKind = WildMaps:GetQuestInstanceKind(questID, quest, true)
-	if instanceKind then return " |cff9d9d9d(" .. QG.InstanceTag(WildMaps:Trans(INSTANCE_TAGS[instanceKind]), questID) .. ")|r" .. QG.FormatPreQuestTags(questID, quest, instanceKind) end
+	local tagHex = dimmed and " |cff787878(" or " |cff9d9d9d("
+	if instanceKind then return tagHex .. QG.InstanceTag(WildMaps:Trans(INSTANCE_TAGS[instanceKind]), questID) .. ")|r" .. QG.FormatPreQuestTags(questID, quest, instanceKind, dimmed) end
 
-	return QG.FormatPreQuestTags(questID, quest, nil)
+	return QG.FormatPreQuestTags(questID, quest, nil, dimmed)
 end
 
 function WildMaps:FormatQuestTurnInLine(questID, fallbackTitle, fallbackLevel)
@@ -1311,25 +1366,26 @@ function WildMaps:FormatQuestTurnInLine(questID, fallbackTitle, fallbackLevel)
 end
 
 function QG.FormatTurnInLine(questID, fallbackTitle, fallbackLevel)
+	local quest = INFO[questID]
 	local formatted, r, g, b, loaded = WildMaps:FormatQuestTitleWithLevel(questID, fallbackTitle, fallbackLevel)
 
-	return formatted .. QG.FormatInstanceTags(questID, INFO[questID]), r, g, b, loaded
+	return formatted .. WildMaps:FormatQuestGroupSuffix(questID, quest, false) .. QG.FormatInstanceTags(questID, quest), r, g, b, loaded
 end
 
 function QG.FormatQuestLine(questID, quest, indent)
 	local level = QG.GetLevel(quest)
 	local color = GetQuestDifficultyColor and GetQuestDifficultyColor(level)
-	local title, titleColor, loaded = QG.GetColoredTitle(questID, quest)
+	local title, loaded = QG.GetTitle(questID, quest and quest[3] or tostring(questID))
+	local formatted = WildMaps:FormatQuestTitle(questID, title, level, quest, false)
 	local repeatable = quest and QG.IsRepeatable(questID, quest)
-	local levelLabel = titleColor and format("%s[|r%d%s]|r", titleColor, level, titleColor) or format("[%d]", level)
-	local tag = QG.FormatInstanceTags(questID, quest)
+	local tag = WildMaps:FormatQuestGroupSuffix(questID, quest, false) .. QG.FormatInstanceTags(questID, quest)
 	if QG.IsPvP(questID, quest) then tag = tag .. " |cff9d9d9d(" .. WildMaps:Trans("LID_QUESTTAGPVP") .. ")|r" end
 	local category = quest[5] or (repeatable and 3)
 	if category then tag = tag .. " |cff9d9d9d(" .. WildMaps:Trans(CATEGORY_TAGS[category]) .. ")|r" end
 	local r, g, b = 1, 1, 1
 	if color then r, g, b = color.r, color.g, color.b end
 
-	return format("%s%s %s%s", indent or QG.INDENT, levelLabel, title, tag), r, g, b, loaded
+	return format("%s%s%s", indent or QG.INDENT, formatted, tag), r, g, b, loaded
 end
 
 function QG.AddQuestLines(quests)
@@ -1400,8 +1456,9 @@ function QG.ReadCreatureName(npcID)
 	local text = nil
 	if C_TooltipInfo ~= nil and C_TooltipInfo.GetHyperlink ~= nil then
 		local ok, data = pcall(C_TooltipInfo.GetHyperlink, link)
-		local line = ok and type(data) == "table" and data.lines and data.lines[1] or nil
-		text = line and line.leftText
+		local lines = ok and type(data) == "table" and not WildMaps:IsSecret(data) and (canaccesstable == nil or canaccesstable(data)) and data.lines or nil
+		local line = type(lines) == "table" and not WildMaps:IsSecret(lines) and (canaccesstable == nil or canaccesstable(lines)) and lines[1] or nil
+		text = type(line) == "table" and not WildMaps:IsSecret(line) and (canaccesstable == nil or canaccesstable(line)) and line.leftText or nil
 	end
 
 	if WildMaps:IsSecret(text) then return nil end
@@ -1419,7 +1476,7 @@ function QG.ReadCreatureName(npcID)
 		for _, region in ipairs({tooltip:GetRegions()}) do
 			if region:GetObjectType() == "FontString" then
 				local value = region:GetText()
-				if type(value) == "string" and value ~= "" and not WildMaps:IsSecret(value) then
+				if type(value) == "string" and not WildMaps:IsSecret(value) and value ~= "" then
 					text = value
 					break
 				end
@@ -1446,7 +1503,7 @@ function QG.LocalName(ref, fallback)
 		name = GetItemInfo(-ref)
 	end
 
-	if type(name) ~= "string" or name == "" or WildMaps:IsSecret(name) then return fallback end
+	if WildMaps:IsSecret(name) or type(name) ~= "string" or name == "" then return fallback end
 	QG.localNames[ref] = name
 
 	return name
@@ -1525,7 +1582,8 @@ function QG.OnEnter(pin)
 
 			for _, questID in ipairs(entry.turnins) do
 				local quest = INFO[questID]
-				GameTooltip:AddLine(format("%s%s: %s%s", QG.INDENT, WildMaps:Trans("LID_QUESTTURNIN"), QG.GetColoredTitle(questID, quest), QG.FormatInstanceTags(questID, quest)), 0.25, 1, 0.25, true)
+				local formatted = QG.FormatTurnInLine(questID, quest and quest[3], quest and QG.GetLevel(quest))
+				GameTooltip:AddLine(format("%s%s: %s", QG.INDENT, WildMaps:Trans("LID_QUESTTURNIN"), formatted), 0.25, 1, 0.25, true)
 				if QG.AddFollowUps(GameTooltip, questID, QG.INDENT, QG.CHAIN_INDENT) then
 					hasFollowUps = true
 				elseif not hasFollowUps and QG.HasFollowUps(questID) then
@@ -2149,7 +2207,7 @@ end
 function QG.StartWarm()
 	if WorldMapFrame:IsShown() or InCombatLockdown() then return end
 	local mapID = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player") or WorldMapFrame:GetMapID()
-	if mapID == nil or not QG.IsShownOnMap(mapID) or not QG.showStarts then return end
+	if mapID == nil or WildMaps:IsSecret(mapID) or not QG.IsShownOnMap(mapID) or not QG.showStarts then return end
 	local questieMask = QG.GetQuestieMask(QG.GetQuestieProfile())
 	if questieMask ~= QG.questieMask then
 		QG.questieMask = questieMask
@@ -2215,8 +2273,10 @@ function WildMaps:RefreshQuestGivers()
 	QG.collectSignature = nil
 	QG.sourceGiversKey = nil
 	QG.minimapCacheKey = nil
+	QG.minimapSourceKey = nil
 	lastCollect = 0
 	elapsedTime = 0.25
+	if WildMaps.ClearQuestTagCache ~= nil then WildMaps:ClearQuestTagCache() end
 	QG.HidePins()
 end
 
@@ -2239,12 +2299,15 @@ function WildMaps:OnQuestMetadataLoaded(questID)
 	if type(questID) ~= "number" or questID <= 0 or QG.liveMetadataSeen[questID] then return false end
 	if not QG.HasLiveMetadataChange(questID) then return false end
 	QG.liveMetadataSeen[questID] = true
+	if QG.chainInfoCache ~= nil then wipe(QG.chainInfoCache) end
+	if WildMaps.QuestInstanceNames ~= nil then WildMaps.QuestInstanceNames[questID] = nil end
 	dirty = true
 	QG.stale = true
 	QG.staleBy = "QUEST_DATA_LOAD_RESULT"
 	QG.collectSignature = nil
 	QG.sourceGiversKey = nil
 	QG.minimapCacheKey = nil
+	QG.minimapSourceKey = nil
 	layoutKey = nil
 	lastCollect = 0
 	if WorldMapFrame ~= nil and WorldMapFrame:IsShown() and not QG.metadataRefreshPending then
@@ -2291,6 +2354,8 @@ updater:SetScript(
 			dirty = true
 			QG.logDirty = true
 			QG.minimapCacheKey = nil
+			QG.minimapSourceKey = nil
+			if WildMaps.ClearQuestTagCache ~= nil then WildMaps:ClearQuestTagCache() end
 			QG.ScheduleWarm()
 
 			return
@@ -2303,7 +2368,13 @@ updater:SetScript(
 			QG.collectSignature = nil
 			QG.sourceGiversKey = nil
 			QG.minimapCacheKey = nil
+			QG.minimapSourceKey = nil
 			if event == "QUEST_TURNED_IN" then QG.logDirty = true end
+			if event == "MINIMAP_UPDATE_TRACKING" then
+				if WildMaps.SyncOptionCheckbox ~= nil then WildMaps:SyncOptionCheckbox("QUESTGIVERLOWLEVEL", QG.TracksLowLevelQuests()) end
+				if WildMaps.RefreshPinToggleIcons ~= nil then WildMaps:RefreshPinToggleIcons() end
+				if WildMaps.InvalidateMapSearchQuests ~= nil then WildMaps:InvalidateMapSearchQuests() end
+			end
 			if event == "SKILL_LINES_CHANGED" or event == "LEARNED_SPELL_IN_SKILL_LINE" or event == "LEARNED_SPELL_IN_TAB" or event == "PLAYER_LEVEL_UP" then QG.skillsDirty = true end
 			QG.ScheduleWarm()
 			if event == "UPDATE_FACTION" then
@@ -2380,7 +2451,7 @@ function QG.GetMinimapSearchMaps()
 	local seen = {}
 	local mapID = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
 	local steps = 0
-	while mapID ~= nil and mapID > 0 and not WildMaps:IsSecret(mapID) and not seen[mapID] and steps < 5 do
+	while mapID ~= nil and not WildMaps:IsSecret(mapID) and type(mapID) == "number" and mapID > 0 and not seen[mapID] and steps < 5 do
 		seen[mapID] = true
 		steps = steps + 1
 		if GIVERS[mapID] ~= nil then tinsert(maps, mapID) end
@@ -2514,22 +2585,34 @@ function QG.FindMinimapAtCursor(mapID, cx, cy, mapW, mapH, unitsPerYard)
 	local turnins = {}
 	local seenTurnins = {}
 	if C_QuestLog and C_QuestLog.GetQuestsOnMap and C_QuestLog.ReadyForTurnIn then
-		for _, poi in ipairs(C_QuestLog.GetQuestsOnMap(mapID) or {}) do
-			local qid = poi.questID
-			if qid and not seenTurnins[qid] and not WildMaps:IsSecret(qid) and C_QuestLog.ReadyForTurnIn(qid) and type(poi.x) == "number" and type(poi.y) == "number" then
-				local dx = (poi.x - cx) * mapW * unitsPerYard
-				local dy = (poi.y - cy) * mapH * unitsPerYard
-				local d2 = dx * dx + dy * dy
-				if d2 <= hitSq then
-					seenTurnins[qid] = true
-					tinsert(turnins, {["questID"] = qid, ["dist"] = d2})
+		local pois = C_QuestLog.GetQuestsOnMap(mapID)
+		if type(pois) == "table" and not WildMaps:IsSecret(pois) and (canaccesstable == nil or canaccesstable(pois)) then
+			for _, poi in ipairs(pois) do
+				local accessible = type(poi) == "table" and not WildMaps:IsSecret(poi) and (canaccesstable == nil or canaccesstable(poi))
+				local qid = accessible and poi.questID or nil
+				if qid and not WildMaps:IsSecret(qid) and not seenTurnins[qid] and C_QuestLog.ReadyForTurnIn(qid) and type(poi.x) == "number" and type(poi.y) == "number" and not WildMaps:AnySecret(poi.x, poi.y) then
+					local dx = (poi.x - cx) * mapW * unitsPerYard
+					local dy = (poi.y - cy) * mapH * unitsPerYard
+					local d2 = dx * dx + dy * dy
+					if d2 <= hitSq then
+						seenTurnins[qid] = true
+						tinsert(turnins, {["questID"] = qid, ["dist"] = d2})
+					end
 				end
 			end
 		end
 	end
 
 	local available = QG.GetAvailableCache()
-	local active = QG.BuildSourceGivers(mapID, available, true, false)
+	local sourceKey = format("%d:%d", mapID, QG.availableGen or 0)
+	local active
+	if QG.minimapSourceKey == sourceKey and QG.minimapSourceGivers ~= nil then
+		active = QG.minimapSourceGivers
+	else
+		active = QG.BuildSourceGivers(mapID, available, true, false)
+		QG.minimapSourceKey = sourceKey
+		QG.minimapSourceGivers = active
+	end
 	local giverQuests = {}
 	local seenGiverQuests = {}
 	for _, item in ipairs(active) do
@@ -2581,7 +2664,16 @@ end
 
 function QG.EnhanceSecretMinimapTooltip(tooltip, prefix, numLines, skipShow)
 	local mapID, cx, cy, mapW, mapH, unitsPerYard, cursorX, cursorY = QG.GetMinimapCursorMapPos()
-	if mapID == nil then return end
+	if mapID == nil then
+		local curX, curY = GetCursorPosition()
+		if curX ~= nil and curY ~= nil and not WildMaps:AnySecret(curX, curY) then
+			QG.lastMinimapCursorX, QG.lastMinimapCursorY = curX, curY
+		end
+		QG.minimapStamped = "none"
+		QG.minimapExpectedLines = numLines
+
+		return
+	end
 	QG.lastMinimapCursorX, QG.lastMinimapCursorY = cursorX, cursorY
 	local turnins, giverQuests = QG.FindMinimapAtCursor(mapID, cx, cy, mapW, mapH, unitsPerYard)
 	if #turnins == 0 and #giverQuests == 0 then
@@ -2731,11 +2823,11 @@ function QG.EnhanceMinimapTooltip(tooltip, skipShow)
 	local appendedAfterLast = nil
 	for index, item in ipairs(rawItems) do
 		local clean = item.clean
-		if clean ~= nil and string.find(clean, "^%[%d+%]") == nil then
+		if clean ~= nil and string.find(clean, "^%[%d+%+?%]") == nil then
 			local lower = string.lower(clean)
 			local logEntry = QG.logByTitle[lower]
 			local nextClean = rawItems[index + 1] and rawItems[index + 1].clean
-			local hasQuestsBelow = nextClean ~= nil and string.find(nextClean, "^%[%d+%]") ~= nil
+			local hasQuestsBelow = nextClean ~= nil and string.find(nextClean, "^%[%d+%+?%]") ~= nil
 			local giverQuests = logEntry == nil and not hasQuestsBelow and giverLookup[lower] or nil
 			if logEntry ~= nil then
 				local formatted, qr, qg, qb, loaded = QG.FormatTurnInLine(logEntry.questID, logEntry.title, logEntry.level)
@@ -2871,7 +2963,7 @@ function QG.NpcIDFromGUID(guid)
 end
 
 function QG.GetUnitNpcID(tooltip, data)
-	if type(data) == "table" then
+	if type(data) == "table" and not WildMaps:IsSecret(data) and (canaccesstable == nil or canaccesstable(data)) then
 		local npcID = QG.NpcIDFromGUID(data.guid)
 		if npcID ~= nil then return npcID end
 	end
@@ -2950,6 +3042,7 @@ function QG.IsNpcQuestAvailable(questID, quest, giverSide)
 	if quest[15] and not QG.MeetsMaxRep(quest) then return false end
 	if quest[16] and QG.KnowsSpell(math.abs(quest[16])) ~= (quest[16] > 0) then return false end
 	if quest[17] and not inLog[quest[17]] then return false end
+	if quest[27] and QG.IsDone(quest[27]) then return false end
 
 	return true
 end
@@ -3097,12 +3190,15 @@ function QG.OnMinimapTooltipPostCall(tooltip)
 end
 
 function QG.OnMinimapTooltipHover(tooltip)
-	if QG.minimapBusy or tooltip ~= GameTooltip or Minimap == nil or not tooltip:IsShown() or not Minimap:IsMouseOver() then return end
+	if QG.minimapBusy or tooltip ~= GameTooltip or Minimap == nil or (tooltip.IsForbidden ~= nil and tooltip:IsForbidden()) or not tooltip:IsShown() or not Minimap:IsMouseOver() then return end
 	local owner = tooltip:GetOwner()
 	if owner ~= Minimap and owner ~= UIParent then return end
+	local now = GetTime()
+	if QG.lastMinimapHoverTime ~= nil and now - QG.lastMinimapHoverTime < 0.05 then return end
+	QG.lastMinimapHoverTime = now
 	if QG.minimapStamped == "none" then
 		local cx, cy = GetCursorPosition()
-		if cx ~= nil and cy ~= nil and QG.lastMinimapCursorX ~= nil and math.abs(cx - QG.lastMinimapCursorX) < 3 and math.abs(cy - QG.lastMinimapCursorY) < 3 then return end
+		if cx ~= nil and cy ~= nil and not WildMaps:AnySecret(cx, cy) and QG.lastMinimapCursorX ~= nil and math.abs(cx - QG.lastMinimapCursorX) < 3 and math.abs(cy - QG.lastMinimapCursorY) < 3 then return end
 		QG.minimapStamped = nil
 	elseif QG.minimapStamped == "hit" and (tooltip:NumLines() or 0) < (QG.minimapExpectedLines or 0) then
 		QG.minimapStamped = nil
@@ -3145,13 +3241,28 @@ end
 if EventRegistry ~= nil and EventRegistry.RegisterCallback ~= nil then
 	pcall(EventRegistry.RegisterCallback, EventRegistry, "MapCanvas.QuestPin.OnEnter", WildMaps.Profile("questgivers questpin tooltip", function(_, _, questID)
 		if not WildMaps:IsModuleEnabled("QUESTS") then return end
-		if GameTooltip == nil or not GameTooltip:IsShown() then return end
+		if GameTooltip == nil or (GameTooltip.IsForbidden ~= nil and GameTooltip:IsForbidden()) or not GameTooltip:IsShown() then return end
 		if type(questID) ~= "number" or WildMaps:IsSecret(questID) then return end
-		if C_QuestLog == nil or C_QuestLog.ReadyForTurnIn == nil or not C_QuestLog.ReadyForTurnIn(questID) then return end
-		QG.nativeTooltipOwner = GameTooltip:GetOwner()
-		QG.nativeTooltipQuestID = questID
-		QG.nativeFollowUpsAdded = QG.AddFollowUps(GameTooltip, questID, "", QG.INDENT, true)
-		if QG.nativeFollowUpsAdded then GameTooltip:Show() end
+		local changed = false
+		local line1 = _G["GameTooltipTextLeft1"]
+		if line1 ~= nil and line1.SetText ~= nil then
+			local formatted, r, g, b = QG.FormatTurnInLine(questID)
+			if type(formatted) == "string" and formatted ~= "" then
+				line1:SetText(formatted)
+				if r ~= nil and g ~= nil and b ~= nil and line1.SetTextColor ~= nil then line1:SetTextColor(r, g, b) end
+				changed = true
+			end
+		end
+
+		local ready = C_QuestLog ~= nil and C_QuestLog.ReadyForTurnIn ~= nil and C_QuestLog.ReadyForTurnIn(questID)
+		if not WildMaps:IsSecret(ready) and ready then
+			QG.nativeTooltipOwner = GameTooltip:GetOwner()
+			QG.nativeTooltipQuestID = questID
+			QG.nativeFollowUpsAdded = QG.AddFollowUps(GameTooltip, questID, "", QG.INDENT, true)
+			if QG.nativeFollowUpsAdded then changed = true end
+		end
+
+		if changed then GameTooltip:Show() end
 	end), WildMaps)
 end
 
@@ -3219,7 +3330,7 @@ end
 function QG.GetZoneName(mapID)
 	if type(mapID) == "number" and mapID > 0 and C_Map ~= nil and C_Map.GetMapInfo ~= nil then
 		local info = C_Map.GetMapInfo(mapID)
-		if info ~= nil and type(info.name) == "string" and info.name ~= "" and not WildMaps:IsSecret(info.name) then return info.name, false end
+		if info ~= nil and type(info.name) == "string" and not WildMaps:IsSecret(info.name) and info.name ~= "" then return info.name, false end
 	end
 
 	return WildMaps:Trans("LID_IGNOREDQUESTSZONEUNKNOWN"), true
@@ -3246,6 +3357,7 @@ end
 function QG.NotifyIgnoredChanged()
 	QG.ignoredGen = (QG.ignoredGen or 0) + 1
 	WildMaps:RefreshQuestGivers()
+	if WildMaps.InvalidateMapSearchQuests ~= nil then WildMaps:InvalidateMapSearchQuests() end
 	if WorldMapFrame ~= nil and WorldMapFrame:IsShown() then QG.Update() end
 	if WildMaps.RefreshQuestNameplates ~= nil then WildMaps:RefreshQuestNameplates() end
 	if QG.RefreshIgnoredWindow ~= nil then QG.RefreshIgnoredWindow() end
@@ -3322,7 +3434,8 @@ end
 
 function QG.FormatMenuQuestLabel(questID, quest)
 	local level = quest ~= nil and QG.GetLevel(quest) or 0
-	local title = QG.GetColoredTitle(questID, quest)
+	local title = QG.GetTitle(questID, quest and quest[3] or tostring(questID))
+	if WildMaps.FormatQuestTitle ~= nil then return WildMaps:FormatQuestTitle(questID, title, level, quest, false) end
 	if level > 0 then return format("%s[%d]|r %s", QG.GetLevelHex(level), level, title) end
 
 	return title
@@ -3818,7 +3931,7 @@ function QG.SetIgnoredDropdownText(dropdown, text)
 end
 
 function QG.CreateIgnoredDropdown(parent, width, getChoices, getValue, setValue)
-	local modern = not WildMaps:IsGamepadUI() and WildMaps.CheckTemplates ~= nil and WildMaps:CheckTemplates("WowStyle1DropdownTemplate")
+	local modern = not WildMaps:IsGamepadUI() and not WildMaps:IsForever() and WildMaps.CheckTemplates ~= nil and WildMaps:CheckTemplates("WowStyle1DropdownTemplate")
 	local dropdown = modern and CreateFrame("DropdownButton", nil, parent, "WowStyle1DropdownTemplate") or CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
 	dropdown:SetSize(width, 22)
 	if modern and dropdown.SetupMenu ~= nil then
@@ -3916,12 +4029,16 @@ function QG.LayoutIgnoredContent()
 				local fs = row.UnignoreBtn.GetFontString and row.UnignoreBtn:GetFontString()
 				local btnWidth = math.max(92, math.ceil((fs and fs:GetStringWidth() or 80) + 20))
 				row.UnignoreBtn:SetWidth(btnWidth)
-				local titleColor = QG.GetQuestColor(item.questID, item.quest)
-				local displayTitle = titleColor and (titleColor .. item.title .. "|r") or item.title
-				if item.level > 0 then
-					row.Title:SetText(format("%s[%d]|r %s", QG.GetLevelHex(item.level), item.level, displayTitle))
+				if WildMaps.FormatQuestTitle ~= nil then
+					row.Title:SetText(WildMaps:FormatQuestTitle(item.questID, item.title, item.level, item.quest, false))
 				else
-					row.Title:SetText(displayTitle)
+					local titleColor = QG.GetQuestColor(item.questID, item.quest)
+					local displayTitle = titleColor and (titleColor .. item.title .. "|r") or item.title
+					if item.level > 0 then
+						row.Title:SetText(format("%s[%d]|r %s", QG.GetLevelHex(item.level), item.level, displayTitle))
+					else
+						row.Title:SetText(displayTitle)
+					end
 				end
 
 				row.Title:ClearAllPoints()
@@ -4486,6 +4603,16 @@ function WildMaps:GetQuestGiverMenuNodes()
 		})
 	end
 
+	tinsert(out, {divider = true})
+	tinsert(out, {
+		id = "lowlevel",
+		key = "QUESTGIVERLOWLEVEL",
+		label = "LID_QUESTTYPELOWLEVEL",
+		atlas = {"TrivialQuests"},
+		file = "Interface\\Minimap\\Tracking\\TrivialQuests",
+		getChecked = function() return WildMaps:IsLowLevelQuestsShown() end,
+		toggle = function() WildMaps:SetLowLevelQuestsShown(not WildMaps:IsLowLevelQuestsShown(), true) end,
+	})
 	tinsert(out, {divider = true})
 	tinsert(out, {
 		id = "showall",

@@ -231,9 +231,6 @@ function WildMaps:SetModuleEnabled(key, enabled)
 		if WildMaps.RefreshGatherNodes then WildMaps:RefreshGatherNodes() end
 	else
 		WildMaps:SV(MAUTTAB, "MOD_" .. key, val)
-		if maset ~= nil and maset.SyncModuleToggle ~= nil then
-			maset:SyncModuleToggle(key, WildMaps:IsModuleEnabled(key))
-		end
 		if key == "MAPWINDOW" then
 			if WildMaps.RefreshWorldMapFrame then WildMaps:RefreshWorldMapFrame() end
 			if WildMaps.RefreshSimpleMapFrame then WildMaps:RefreshSimpleMapFrame() end
@@ -259,6 +256,7 @@ function WildMaps:SetModuleEnabled(key, enabled)
 		elseif key == "NAVIGATION" then
 			if WildMaps.UpdateWaypointPinBadge then WildMaps:UpdateWaypointPinBadge() end
 			if WildMaps.RefreshMapSearch then WildMaps:RefreshMapSearch() end
+			if WildMaps.RefreshNavWidget then WildMaps:RefreshNavWidget() end
 		elseif key == "SOCIAL" then
 			if WildMaps.RefreshPartyMembers then WildMaps:RefreshPartyMembers() end
 			if WildMaps.RefreshGuildMembers then WildMaps:RefreshGuildMembers() end
@@ -336,7 +334,12 @@ function Preset.Apply(entry, overrides)
 	if MAUTTAB["PRESETSHOWN"] == false then Preset.MarkWhatsNewSeen() end
 	WildMaps:SV(MAUTTAB, "PRESETSHOWN", true)
 	WildMaps:SV(MAUTTAB, "MAPPRESET", entry.key)
-	local useOneMap = overrides and overrides.oneMap ~= nil and overrides.oneMap or (entry.oneMap == true)
+	local useOneMap
+	if overrides ~= nil and overrides.oneMap ~= nil then
+		useOneMap = overrides.oneMap == true
+	else
+		useOneMap = entry.oneMap == true
+	end
 	if (useOneMap or entry.zoom ~= nil) and WildMaps.IsWorldMapWheelZoomAvailable and WildMaps:IsWorldMapWheelZoomAvailable() then
 		WildMaps:SetMapOption("WORLDMAPZOOM", useOneMap or entry.zoom == true)
 	end
@@ -357,7 +360,12 @@ function Preset.Apply(entry, overrides)
 		)
 	end
 
-	local useSimple = overrides and overrides.simple ~= nil and overrides.simple or entry.simple
+	local useSimple
+	if overrides ~= nil and overrides.simple ~= nil then
+		useSimple = overrides.simple == true
+	else
+		useSimple = entry.simple
+	end
 	if useSimple ~= nil and WildMaps.IsSimpleMapFrameAvailable and WildMaps:IsSimpleMapFrameAvailable() then
 		WildMaps:SetMapOption("WORLDMAPSIMPLE", useSimple == true, function() WildMaps:RefreshSimpleMapFrame() end)
 	end
@@ -370,6 +378,14 @@ function Preset.Apply(entry, overrides)
 
 	for key, enabled in pairs(entry.pins or {}) do
 		WildMaps:SetMapOption(key .. "_ENABLED", enabled == true)
+		if enabled == true and key ~= "GUILDMEMBERPINS" then
+			if WildMaps.KeepPinAzerothState ~= nil then WildMaps:KeepPinAzerothState(key, true) end
+			if (key == "DUNGEONWORLDMAPPINS" or key == "MEETINGSTONEWORLDMAPPINS") and WildMaps.SetSharedSetting ~= nil then
+				WildMaps:SetSharedSetting(key, true)
+			else
+				WildMaps:SV(MAUTTAB, key, true)
+			end
+		end
 	end
 
 	for key, azeroth in pairs(entry.pinAzeroth or {}) do
@@ -841,32 +857,38 @@ local function Requires(control, key)
 	return maset:AddDependency(control, function() return type(MAUTTAB) == "table" and MAUTTAB[key] == true end)
 end
 
+local function MakeCheckboxTextFunc(labelKey, icon, suffixFunc)
+	if icon == nil and suffixFunc == nil then return nil end
+
+	return function()
+		local prefix
+		if type(icon) == "table" then
+			local atlas = icon.atlas
+			if atlas ~= nil and C_Texture ~= nil and C_Texture.GetAtlasInfo ~= nil and C_Texture.GetAtlasInfo(atlas) then
+				prefix = CreateAtlasMarkup ~= nil and CreateAtlasMarkup(atlas, 16, 16) or format("|A:%s:16:16|a", atlas)
+			elseif icon.fallback ~= nil then
+				prefix = format("|T%s:16:16:0:0|t", icon.fallback)
+			end
+		elseif icon ~= nil then
+			prefix = format("|T%s:16:16:0:0|t", icon)
+		end
+
+		local text = WildMaps:Trans(labelKey)
+		if prefix ~= nil then text = prefix .. " " .. text end
+		if suffixFunc ~= nil then
+			local suffix = suffixFunc()
+			if suffix ~= nil and suffix ~= "" then text = text .. " " .. suffix end
+		end
+
+		return text
+	end
+end
+
 local function AddCheckbox(key, default, func, label, added, icon, suffixFunc)
 	local labelKey = label or ("LID_" .. key)
 	optionCheckboxes[key] = maset:AddCheckbox({
 		["label"] = labelKey,
-		["textFunc"] = (icon ~= nil or suffixFunc ~= nil) and function()
-			local prefix
-			if type(icon) == "table" then
-				local atlas = icon.atlas
-				if atlas ~= nil and C_Texture ~= nil and C_Texture.GetAtlasInfo ~= nil and C_Texture.GetAtlasInfo(atlas) then
-					prefix = CreateAtlasMarkup ~= nil and CreateAtlasMarkup(atlas, 16, 16) or format("|A:%s:16:16|a", atlas)
-				elseif icon.fallback ~= nil then
-					prefix = format("|T%s:16:16:0:0|t", icon.fallback)
-				end
-			elseif icon ~= nil then
-				prefix = format("|T%s:16:16:0:0|t", icon)
-			end
-
-			local text = WildMaps:Trans(labelKey)
-			if prefix ~= nil then text = prefix .. " " .. text end
-			if suffixFunc ~= nil then
-				local suffix = suffixFunc()
-				if suffix ~= nil and suffix ~= "" then text = text .. " " .. suffix end
-			end
-
-			return text
-		end or nil,
+		["textFunc"] = MakeCheckboxTextFunc(labelKey, icon, suffixFunc),
 		["search"] = key,
 		["added"] = added,
 		["value"] = WildMaps:GetConfig(key, default),
@@ -1038,8 +1060,8 @@ local function AddTerrainFadeSliders(prefix, city, dep)
 			"CITYTERRAINFADEMODE",
 			WildMaps:GetCityTerrainFadeMode(),
 			{
-				{["value"] = "MAP", ["label"] = WildMaps:Trans("LID_CITYTERRAINFADEMAP")},
-				{["value"] = "CUSTOM", ["label"] = WildMaps:Trans("LID_CITYTERRAINFADECUSTOM")}
+				{["value"] = "MAP", ["label"] = "LID_CITYTERRAINFADEMAP"},
+				{["value"] = "CUSTOM", ["label"] = "LID_CITYTERRAINFADECUSTOM"}
 			},
 			function()
 				UpdateVisibility()
@@ -1145,7 +1167,10 @@ function WildMaps:InitSetting()
 		MAUTTAB["PRESETSHOWN"] = true
 	end
 
-	if not isFirstUse and MAUTTAB["SEARCHWIDGET"] == nil then MAUTTAB["SEARCHWIDGET"] = true end
+	if not isFirstUse and MAUTTAB["SEARCHWIDGET"] == nil then
+		MAUTTAB["SEARCHWIDGET"] = true
+		if WildMaps.RefreshMapSearch ~= nil then WildMaps:RefreshMapSearch() end
+	end
 
 	WildMaps:SetVersion()
 	WildMaps:SetAppendTab(MAUTTAB)
@@ -1493,11 +1518,11 @@ function WildMaps:InitSetting()
 			"MAPVIEWMODE",
 			"PLAYER",
 			{
-				{["value"] = "PLAYER", ["label"] = WildMaps:Trans("LID_MAPVIEWPLAYER")},
-				{["value"] = "CENTERED", ["label"] = WildMaps:Trans("LID_MAPVIEWCENTERED")},
-				{["value"] = "CENTEREDZOOM", ["label"] = WildMaps:Trans("LID_MAPVIEWCENTEREDZOOM")},
-				{["value"] = "ZOOM", ["label"] = WildMaps:Trans("LID_MAPVIEWZOOM")},
-				{["value"] = "LOCATION", ["label"] = WildMaps:Trans("LID_MAPVIEWLOCATION")}
+				{["value"] = "PLAYER", ["label"] = "LID_MAPVIEWPLAYER"},
+				{["value"] = "CENTERED", ["label"] = "LID_MAPVIEWCENTERED"},
+				{["value"] = "CENTEREDZOOM", ["label"] = "LID_MAPVIEWCENTEREDZOOM"},
+				{["value"] = "ZOOM", ["label"] = "LID_MAPVIEWZOOM"},
+				{["value"] = "LOCATION", ["label"] = "LID_MAPVIEWLOCATION"}
 			}, nil, nil, "2026-11-14"
 		),
 		"LID_MAPVIEWMODE",
@@ -1537,8 +1562,8 @@ function WildMaps:InitSetting()
 			"COORDSSTYLE",
 			"WIDGET",
 			{
-				{["value"] = "WIDGET", ["label"] = WildMaps:Trans("LID_COORDSSTYLEWIDGET")},
-				{["value"] = "POSITION", ["label"] = WildMaps:Trans("LID_COORDSSTYLEPOSITION")}
+				{["value"] = "WIDGET", ["label"] = "LID_COORDSSTYLEWIDGET"},
+				{["value"] = "POSITION", ["label"] = "LID_COORDSSTYLEPOSITION"}
 			},
 			function() WildMaps:RefreshCoords() end, nil, "2026-11-12"
 		),
@@ -1624,11 +1649,25 @@ function WildMaps:InitSetting()
 		local mmKey = cfg.minimapKey
 		local mmDef = cfg.minimapDefault ~= false
 		local mmShared = cfg.minimapShared == true
+		local zoneDef = cfg.zoneDefault ~= false
 		local refreshFn = cfg.refresh or RefreshPins
 		local isZoneOnly = cfg.zoneOnly == true or WildMaps:IsPinZoneOnly(key)
+		local function SyncControls()
+			local enCb = optionCheckboxes[key .. "_ENABLED"]
+			if enCb ~= nil then enCb:SetChecked(WildMaps:GetConfig(key .. "_ENABLED", true) == true) end
+			if mmKey ~= nil then
+				local mmCb = optionCheckboxes[mmKey]
+				if mmCb ~= nil then mmCb:SetChecked(WildMaps:GetConfig(mmKey, mmShared and SharedDefault(mmKey) or mmDef) == true) end
+			end
+			if mod ~= nil and maset ~= nil and maset.SyncModuleToggle ~= nil then maset:SyncModuleToggle(mod, WildMaps:IsModuleEnabled(mod)) end
+		end
+
 		local function NotifyAll()
 			refreshFn()
+			SyncControls()
 			if WildMaps.RefreshPinToggles then WildMaps:RefreshPinToggles() end
+			Appearance.Sync()
+			if maset ~= nil then maset:UpdateDependencies() end
 		end
 
 		local function GetMM()
@@ -1655,6 +1694,15 @@ function WildMaps:InitSetting()
 			WildMaps:SV(MAUTTAB, key .. "_ENABLED", true)
 		end
 
+		local worldShared = cfg.worldShared == true
+		local function SetWorldKey(val)
+			if worldShared and WildMaps.SetSharedSetting ~= nil then
+				WildMaps:SetSharedSetting(key, val)
+			else
+				WildMaps:SV(MAUTTAB, key, val)
+			end
+		end
+
 		local row = {
 			["label"] = cfg.label,
 			["desc"] = cfg.desc,
@@ -1666,16 +1714,16 @@ function WildMaps:InitSetting()
 			["configureTooltip"] = cfg.configureTooltip,
 			["pageTooltip"] = cfg.pageTooltip,
 			["getEnabled"] = function()
-				local worldOn = WildMaps:IsPinCategoryEnabled(key) and (WildMaps:GetPinScopeSetting(key, true, false) or (not isZoneOnly and WildMaps:GetPinScopeSetting(key, true, true)))
+				local worldOn = WildMaps:IsPinCategoryEnabled(key) and (WildMaps:GetPinScopeSetting(key, zoneDef, false) or (not isZoneOnly and WildMaps:GetPinScopeSetting(key, zoneDef, true)))
 
 				return worldOn or GetMM()
 			end,
 			["setEnabled"] = function(val)
 				if val then
 					EnsureEnabled()
-					WildMaps:KeepPinAzerothState(key, true)
-					if not WildMaps:GetPinScopeSetting(key, true, false) and (isZoneOnly or not WildMaps:GetPinScopeSetting(key, true, true)) then
-						WildMaps:SV(MAUTTAB, key, true)
+					WildMaps:KeepPinAzerothState(key, zoneDef)
+					if not WildMaps:GetPinScopeSetting(key, zoneDef, false) and (isZoneOnly or not WildMaps:GetPinScopeSetting(key, zoneDef, true)) then
+						SetWorldKey(true)
 					end
 					if mmKey ~= nil and mmDef then SetMM(true) end
 				else
@@ -1685,17 +1733,21 @@ function WildMaps:InitSetting()
 
 				NotifyAll()
 			end,
-			["getZone"] = function() return WildMaps:IsPinCategoryEnabled(key) and WildMaps:GetPinScopeSetting(key, true, false) end,
+			["getZone"] = function() return WildMaps:IsPinCategoryEnabled(key) and WildMaps:GetPinScopeSetting(key, zoneDef, false) end,
 			["setZone"] = function(val)
-				WildMaps:KeepPinAzerothState(key, true)
+				WildMaps:KeepPinAzerothState(key, zoneDef)
 				if val then EnsureEnabled() end
-				WildMaps:SV(MAUTTAB, key, val)
+				SetWorldKey(val)
 				NotifyAll()
 			end,
 			["resetRow"] = function()
 				if mod ~= nil then WildMaps:SV(MAUTTAB, "MOD_" .. mod, true) end
 				MAUTTAB[key .. "_ENABLED"] = nil
-				MAUTTAB[key] = nil
+				if worldShared and WildMaps.SetSharedSetting ~= nil then
+					WildMaps:SetSharedSetting(key, SharedDefault(key))
+				else
+					MAUTTAB[key] = nil
+				end
 				MAUTTAB[key .. "_AZEROTH"] = nil
 				MAUTTAB[key .. "_SIZE"] = nil
 				MAUTTAB[key .. "_MINIMAPSIZE"] = nil
@@ -1706,14 +1758,16 @@ function WildMaps:InitSetting()
 						MAUTTAB[mmKey] = nil
 					end
 				end
+
+				SyncControls()
 			end,
 		}
 
 		if not isZoneOnly then
-			row.getAzeroth = function() return WildMaps:IsPinCategoryEnabled(key) and WildMaps:GetPinScopeSetting(key, true, true) end
+			row.getAzeroth = function() return WildMaps:IsPinCategoryEnabled(key) and WildMaps:GetPinScopeSetting(key, zoneDef, true) end
 			row.setAzeroth = function(val)
 				if val then EnsureEnabled() end
-				WildMaps:SetPinAzerothShown(key, true, val)
+				WildMaps:SetPinAzerothShown(key, zoneDef, val)
 				NotifyAll()
 			end
 		end
@@ -1789,6 +1843,7 @@ function WildMaps:InitSetting()
 		["icon"] = "Interface\\Icons\\INV_Misc_Bone_Skull_02",
 		["minimapKey"] = "DUNGEONMINIMAPPINS",
 		["minimapShared"] = true,
+		["worldShared"] = true,
 		["extras"] = {
 			MakeExtraMinimapSize("DUNGEONWORLDMAPPINS", "DUNGEONMINIMAPPINS", RefreshPins, true, true),
 			MakeExtraExplore("DUNGEON"),
@@ -1802,6 +1857,7 @@ function WildMaps:InitSetting()
 		["icon"] = "Interface\\AddOns\\WildMaps\\media\\meetingstone",
 		["minimapKey"] = "MEETINGSTONEMINIMAPPINS",
 		["minimapShared"] = true,
+		["worldShared"] = true,
 		["extras"] = {
 			MakeExtraMinimapSize("MEETINGSTONEWORLDMAPPINS", "MEETINGSTONEMINIMAPPINS", RefreshPins, true, true),
 			MakeExtraExplore("MEETINGSTONE"),
@@ -1837,6 +1893,7 @@ function WildMaps:InitSetting()
 			["label"] = "LID_SPIRITHEALERS",
 			["desc"] = "LID_SUBSPIRITHEALERSDESC",
 			["icon"] = "Interface\\AddOns\\WildMaps\\media\\spirithealer",
+			["zoneDefault"] = false,
 			["minimapKey"] = "SPIRITHEALERMINIMAPPINS",
 			["minimapDefault"] = false,
 			["extras"] = {
@@ -1870,6 +1927,7 @@ function WildMaps:InitSetting()
 			["label"] = "LID_ICONROW_TOWNS",
 			["desc"] = "LID_TOWNPOIS",
 			["icon"] = "Interface\\Icons\\Spell_Arcane_TeleportStormWind",
+			["zoneDefault"] = false,
 			["refresh"] = refreshPoi,
 			["extras"] = {
 				MakeExtraCheckbox("TOWNPOISEXTENDED", false, "LID_TOWNPOISEXTENDED", "LID_TOWNPOISEXTENDEDDESC", refreshPoi),
@@ -1882,6 +1940,7 @@ function WildMaps:InitSetting()
 			["label"] = "LID_ICONROW_CAPITALS",
 			["desc"] = "LID_CAPITALPOIS",
 			["icon"] = "Interface\\Icons\\INV_BannerPVP_02",
+			["zoneDefault"] = false,
 			["refresh"] = refreshPoi,
 			["extras"] = {
 				MakeExtraCheckbox("CAPITALPOISOPPOSITEFACTION", false, "LID_CAPITALPOISOPPOSITEFACTION", "LID_CAPITALPOISOPPOSITEFACTIONDESC", refreshPoi),
@@ -2069,6 +2128,8 @@ function WildMaps:InitSetting()
 		if WildMaps.RefreshQuestGivers then WildMaps:RefreshQuestGivers() end
 		if WildMaps.RefreshQuestTurnIns then WildMaps:RefreshQuestTurnIns() end
 		if WildMaps.RefreshPinToggles then WildMaps:RefreshPinToggles() end
+		Appearance.Sync()
+		if maset ~= nil then maset:UpdateDependencies() end
 	end
 
 	maset:AddIconMatrix({
@@ -2119,6 +2180,22 @@ function WildMaps:InitSetting()
 			),
 			"LID_NPCSERVICEALLCLASSES",
 			"LID_NPCSERVICEALLCLASSESDESC"
+		)
+		AddTooltip(
+			maset:AddDependency(
+				AddCheckbox("NPCSERVICEPATROLPATH", true, refreshNpc, nil, "2026-12-30"),
+				function() return WildMaps:GetConfig("NPCSERVICEWORLDMAPPINS_ENABLED", true) end
+			),
+			"LID_NPCSERVICEPATROLPATH",
+			"LID_NPCSERVICEPATROLPATHDESC"
+		)
+		AddTooltip(
+			maset:AddDependency(
+				AddCheckbox("NPCSERVICEPATROLMOVE", true, refreshNpc, nil, "2026-12-30"),
+				function() return WildMaps:GetConfig("NPCSERVICEWORLDMAPPINS_ENABLED", true) end
+			),
+			"LID_NPCSERVICEPATROLMOVE",
+			"LID_NPCSERVICEPATROLMOVEDESC"
 		)
 
 		local npcGroups = {}
@@ -2231,6 +2308,28 @@ function WildMaps:InitSetting()
 				Requires(AddCheckbox(key, false, function() WildMaps:RefreshQuestGivers() end, nil, added, questIcons[key]), "QUESTGIVERWORLDMAPPINS_ENABLED")
 			end
 
+			if WildMaps.IsLowLevelQuestsShown ~= nil and WildMaps.SetLowLevelQuestsShown ~= nil then
+				local lowLevelIcon = {
+					["atlas"] = "TrivialQuests",
+					["fallback"] = "Interface\\Minimap\\Tracking\\TrivialQuests",
+				}
+				local lowLevel = maset:AddCheckbox({
+					["label"] = "LID_QUESTGIVERLOWLEVEL",
+					["textFunc"] = MakeCheckboxTextFunc("LID_QUESTGIVERLOWLEVEL", lowLevelIcon),
+					["search"] = "QUESTGIVERLOWLEVEL low level trivial",
+					["added"] = "2026-12-30",
+					["value"] = WildMaps:IsLowLevelQuestsShown(),
+					["func"] = function(value)
+						WildMaps:SetLowLevelQuestsShown(value)
+						Appearance.Sync()
+						maset:UpdateDependencies()
+					end,
+				})
+				optionCheckboxes["QUESTGIVERLOWLEVEL"] = lowLevel
+				Requires(lowLevel, "QUESTGIVERWORLDMAPPINS_ENABLED")
+				AddTooltip(lowLevel, "LID_QUESTGIVERLOWLEVEL", "LID_QUESTGIVERLOWLEVELDESC")
+			end
+
 			local unexplored = AddCheckbox("QUESTGIVERSHOWUNEXPLORED", true, function() WildMaps:RefreshQuestGivers() end, "LID_SHOWUNEXPLORED", "2026-12-07")
 			Requires(unexplored, "QUESTGIVERWORLDMAPPINS_ENABLED")
 			AddTooltip(unexplored, "LID_SHOWUNEXPLORED", "LID_QUESTGIVERSHOWUNEXPLOREDDESC")
@@ -2279,9 +2378,9 @@ function WildMaps:InitSetting()
 					"QUESTNAMEPLATEANCHOR",
 					"LEFT",
 					{
-						{["value"] = "LEFT", ["label"] = WildMaps:Trans("LID_QUESTNAMEPLATELEFT")},
-						{["value"] = "RIGHT", ["label"] = WildMaps:Trans("LID_QUESTNAMEPLATERIGHT")},
-						{["value"] = "TOP", ["label"] = WildMaps:Trans("LID_QUESTNAMEPLATETOP")}
+						{["value"] = "LEFT", ["label"] = "LID_QUESTNAMEPLATELEFT"},
+						{["value"] = "RIGHT", ["label"] = "LID_QUESTNAMEPLATERIGHT"},
+						{["value"] = "TOP", ["label"] = "LID_QUESTNAMEPLATETOP"}
 					},
 					RefreshNameplates,
 					nil,

@@ -1127,8 +1127,9 @@ function base.ApplyBlizzardWorldArtEdits()
 				base.ReplaceWorldArtTexture(texture, edits, useEdits, validOrig)
 			end
 		else
-			for i = 1, select("#", layer:GetRegions()) do
-				local region = select(i, layer:GetRegions())
+			local regions = {layer:GetRegions()}
+			for i = 1, #regions do
+				local region = regions[i]
 				if region ~= nil and region:GetObjectType() == "Texture" then base.ReplaceWorldArtTexture(region, edits, useEdits, validOrig) end
 			end
 		end
@@ -1143,6 +1144,7 @@ local function PreloadTexture(tex)
 		texture:SetPoint("TOPLEFT")
 		texture:SetTexture(tex, nil, nil, "TRILINEAR")
 		texture:SetAlpha(0.01)
+		tinsert(preload.textures, texture)
 	end
 end
 
@@ -1164,6 +1166,7 @@ function preload.Start(parent)
 	preload.frame:SetPoint("TOPLEFT")
 	preload.frame:EnableMouse(false)
 	preload.files = {}
+	preload.textures = {}
 	local queue = {WORLD}
 	for _, continentID in ipairs(CONTINENTS) do
 		if SPACE_OF[continentID] == continentID or WildMaps.WORLDARTEDITS ~= nil then tinsert(queue, continentID) end
@@ -1230,11 +1233,14 @@ function preload.Watch()
 		if elapsed < 0.25 then return end
 		elapsed = 0
 		local loaded = true
-		for i = 1, select("#", self:GetRegions()) do
-			local region = select(i, self:GetRegions())
-			if region.IsObjectLoaded and not region:IsObjectLoaded() then
-				loaded = false
-				break
+		local textures = preload.textures
+		if textures ~= nil then
+			for i = 1, #textures do
+				local region = textures[i]
+				if region ~= nil and region.IsObjectLoaded and not region:IsObjectLoaded() then
+					loaded = false
+					break
+				end
 			end
 		end
 
@@ -1646,7 +1652,7 @@ function base.cull.Run()
 	local vLeft, vRight, vBottom, vTop, originX, originY, viewKey
 	if active then
 		local left, bottom, width, height = scroll:GetRect()
-		if left == nil then
+		if left == nil or effective == nil or effective <= 0 then
 			active = false
 		else
 			local margin = math.max(cull.margin, math.max(width, height) * cull.marginShare)
@@ -1674,27 +1680,6 @@ function base.cull.Run()
 
 	local Apply = cull.Apply
 	local Set = cull.Set
-
-	if detailed then
-		for _, entry in pairs(base.continents) do
-			for _, texture in pairs(entry.pool) do
-				if texture.culled then Set(texture, false) end
-			end
-		end
-
-		for _, texture in pairs(base.world) do
-			if texture.culled then Set(texture, false) end
-		end
-
-		for _, texture in pairs(base.worldText) do
-			if texture.culled then Set(texture, false) end
-		end
-
-		for _, texture in pairs(base.extra) do
-			if texture.culled then Set(texture, false) end
-		end
-	end
-
 	local full = active and container.built == MODE_FULL
 	for index, list in ipairs(cull.lists) do
 		for _, art in pairs(list) do
@@ -2737,7 +2722,7 @@ function MinimapLayer.GetSources(continentID)
 			local source = extra[childInstance]
 			if source == nil then
 				source = {
-					["id"] = continentID * 1000 + childInstance,
+					["id"] = continentID * 100000 + childInstance,
 					["continentID"] = continentID,
 					["instance"] = childInstance,
 					["mapID"] = child.mapID,
@@ -3278,72 +3263,6 @@ function MinimapLayer.GetTerrainShare(tilePixels, start, finish)
 	return (tilePixels - start) / (finish - start)
 end
 
-local function DetailOwnMaskRect(mapID, detail)
-	local space = container and container.space or WORLD
-	local continentID = GetContinent(mapID)
-	local source = continentID and SPACE_OF[continentID] == space and MinimapLayer.GetSources(continentID)[1]
-	local transform = source and MinimapLayer.GetTransform(source)
-	if transform == nil then return nil end
-	local cl, cr, ct, cb = C_Map.GetMapRectOnMap(mapID, space)
-	if cl == nil or cr <= cl or cb <= ct then return nil end
-	local u1, v1 = MinimapLayer.ToWorld(transform, detail[2], detail[3])
-	local u2, v2 = MinimapLayer.ToWorld(transform, detail[2] - 1024, detail[3] - 1024)
-	local left, right = math.min(u1, u2), math.max(u1, u2)
-	local top, bottom = math.min(v1, v2), math.max(v1, v2)
-	if right <= left or bottom <= top then return nil end
-	local fx = math.max(0, math.min(1, (cl - left) / (right - left)))
-	local fy = math.max(0, math.min(1, (ct - top) / (bottom - top)))
-	local fw = math.max(0, math.min(1, (cr - cl) / (right - left)))
-	local fh = math.max(0, math.min(1, (cb - ct) / (bottom - top)))
-	if fw <= 0 or fh <= 0 then return nil end
-
-	return fx, fy, fw, fh
-end
-
-local function SyncDetailOwnMask(detail, mapID, useOwn)
-	local frame = detail.frame
-	if frame == nil then return end
-	local own = frame.ownMask
-	if not useOwn then
-		if own ~= nil and frame.ownMaskOn then
-			RemoveMapMask(frame.texture, own)
-			frame.ownMaskOn = nil
-		end
-		frame.ownMaskKey = nil
-
-		return
-	end
-
-	if own == nil then
-		own = frame:CreateMaskTexture()
-		own.mapMaskGroup = mapID
-		SetMapMaskTexture(own, MASK_PATH .. "city_" .. mapID, "CLAMPTOBLACKADDITIVE")
-		frame.ownMask = own
-	end
-
-	local frameWidth, frameHeight = frame:GetWidth(), frame:GetHeight()
-	local key = format("%s:%s:%s:%.1f:%.1f", tostring(mapID), tostring(frame.host), tostring(frame.placement), frameWidth or 0, frameHeight or 0)
-	if frame.ownMaskKey == key then return end
-	frame.ownMaskKey = key
-	local fx, fy, fw, fh = DetailOwnMaskRect(mapID, detail)
-	if fx == nil or frameWidth == nil or frameHeight == nil or frameWidth <= 0 or frameHeight <= 0 then
-		if frame.ownMaskOn then
-			RemoveMapMask(frame.texture, own)
-			frame.ownMaskOn = nil
-		end
-
-		return
-	end
-
-	own:ClearAllPoints()
-	own:SetPoint("TOPLEFT", frame, "TOPLEFT", fx * frameWidth, -fy * frameHeight)
-	own:SetSize(fw * frameWidth, fh * frameHeight)
-	if not frame.ownMaskOn then
-		AddMapMask(frame.texture, own)
-		frame.ownMaskOn = true
-	end
-end
-
 function MinimapLayer.UpdateCityDetail(force)
 	local host = WorldMapFrame:GetMapID()
 	local scroll = WorldMapFrame.ScrollContainer
@@ -3354,7 +3273,8 @@ function MinimapLayer.UpdateCityDetail(force)
 	local cityStart, cityEnd = WildMaps:GetTerrainFadeThresholds(true)
 	local viewNorm = MinimapLayer.GetViewNorm(scroll)
 	local terrainFrame = MinimapLayer.frame
-	local changed = base.Changed(MinimapLayer.cityState, host, WildMaps:GetCanvasScale(scroll) or 0, width or 0, height or 0, viewNorm, world, container:IsShown(), GetEmbeddedCityStyle(host) or false, cityStart or 0, cityEnd or 0, terrainFrame and terrainFrame:GetAlpha() or 0, container.signature or false)
+	local scale = WildMaps:GetCanvasScale(scroll) or 0
+	local changed = base.Changed(MinimapLayer.cityState, host, scale, width or 0, height or 0, viewNorm, world, container:IsShown(), GetEmbeddedCityStyle(host) or false, cityStart or 0, cityEnd or 0, terrainFrame and terrainFrame:GetAlpha() or 0, container.signature or false)
 	if not force and not changed then return end
 	local embeddedStyle = GetEmbeddedCityStyle(host)
 	for mapID, city in pairs(cities) do
@@ -3371,22 +3291,18 @@ function MinimapLayer.UpdateCityDetail(force)
 		local onCityMap = host == mapID
 		local embedded = embeddedStyle and city and city.frame:IsShown()
 		local detailStyle = GetStyle(mapID)
-		local canShow = supported and detailStyle ~= "MAP" and width > 0 and height > 0 and (onCityMap or embedded or world)
+		local canShow = supported and detailStyle ~= "MAP" and width ~= nil and height ~= nil and width > 0 and height > 0 and (onCityMap or embedded or world)
 		local level = embedded and city.frame:GetFrameLevel() + 4
 		if canShow and MinimapLayer.ShowCityDetail(mapID, detail, host, width, height, level) then
-			local worldMask = world and not onCityMap
-			local mask = (embedded or worldMask) and city and city.masked and city.mask or nil
-			if detail.frame.cityMask ~= mask then
-				if detail.frame.cityMask then RemoveMapMask(detail.frame.texture, detail.frame.cityMask) end
-				if mask then AddMapMask(detail.frame.texture, mask) end
-				detail.frame.cityMask = mask
+			if detail.frame.cityMask then
+				RemoveMapMask(detail.frame.texture, detail.frame.cityMask)
+				detail.frame.cityMask = nil
 			end
-			SyncDetailOwnMask(detail, mapID, worldMask and mask == nil and (city == nil or city.count == 0))
 
 			if detailStyle == "TERRAIN" then
 				alpha = MinimapLayer.maxAlpha
 			elseif onCityMap or embedded then
-				local tilePixels = detail.frame:GetWidth() * MinimapLayer.tile / 1024 * WildMaps:GetCanvasScale(scroll) * viewNorm
+				local tilePixels = detail.frame:GetWidth() * MinimapLayer.tile / 1024 * scale * viewNorm
 				alpha = MinimapLayer.maxAlpha * math.max(0, math.min(1, MinimapLayer.GetTerrainShare(tilePixels, cityStart, cityEnd)))
 			elseif terrainFrame then
 				alpha = terrainFrame:GetAlpha()
@@ -3396,7 +3312,6 @@ function MinimapLayer.UpdateCityDetail(force)
 		if detail.frame then
 			detail.frame:SetAlpha(alpha)
 			detail.frame:SetShown(alpha > 0)
-			if alpha <= 0 then SyncDetailOwnMask(detail, mapID, false) end
 		end
 
 		if onCityMap and alpha >= MinimapLayer.maxAlpha then MinimapLayer.cityDetailHost = host end
@@ -3446,7 +3361,7 @@ function MinimapLayer.Update()
 	local viewNorm = MinimapLayer.GetViewNorm(scrollContainer)
 	local mixedMaxTiles = MinimapLayer.GetMaxTiles(scrollContainer)
 	MinimapLayer.UpdateExploration(host)
-	local changed = base.Changed(MinimapLayer.viewState, host, style, scale, x, y, viewNorm, mixedMaxTiles, cavesOn, buildingsOn, showUnexplored, fogTint[1], fogTint[2], fogTint[3], fogTint[4], fogTint[5] == true)
+	local changed = base.Changed(MinimapLayer.viewState, host, style, embeddedStyle or false, zoneStart, zoneEnd, cityStart, cityEnd, scale, x, y, scrollContainer:GetWidth() or 0, scrollContainer:GetHeight() or 0, viewNorm, mixedMaxTiles, cavesOn, buildingsOn, showUnexplored, fogTint[1], fogTint[2], fogTint[3], fogTint[4], fogTint[5] == true)
 	if not changed and MinimapLayer.signature ~= nil then return end
 	MinimapLayer.signature = true
 	local spaceWidth, spaceHeight = hostRight - hostLeft, hostBottom - hostTop
@@ -3623,8 +3538,9 @@ function MinimapLayer.Update()
 	if ready or MinimapLayer.waitSince and now - MinimapLayer.waitSince > MinimapLayer.swapTimeout then
 		MinimapLayer.waitSince = nil
 		if now < (base.cull.switchUntil or 0) then
-			MinimapLayer.signature = nil
+			MinimapLayer.releaseAfter = base.cull.switchUntil
 		else
+			MinimapLayer.releaseAfter = nil
 			for key in pairs(MinimapLayer.active) do
 				if not wanted[key] then MinimapLayer.Release(key) end
 			end
@@ -4234,8 +4150,14 @@ local function Install()
 		"OnUpdate",
 		WildMaps.Profile("zonedetail OnUpdate", function()
 			if WildMaps.EnforceSmoothZoomView ~= nil then WildMaps:EnforceSmoothZoomView() end
-			local viewChanged, recheckDue = base.ViewChanged()
-			if viewChanged or MinimapLayer.waitSince ~= nil then
+			local viewChanged = base.ViewChanged()
+			local releaseDue = MinimapLayer.releaseAfter ~= nil and GetTime() >= MinimapLayer.releaseAfter
+			if releaseDue then
+				MinimapLayer.releaseAfter = nil
+				MinimapLayer.signature = nil
+			end
+
+			if viewChanged or MinimapLayer.waitSince ~= nil or releaseDue then
 				base.fade.Update()
 				base.UpdateWorldShortcut()
 				MinimapLayer.Update()
@@ -4243,10 +4165,7 @@ local function Install()
 				if WildMaps.UpdateCityLabels ~= nil then WildMaps:UpdateCityLabels() end
 			end
 
-			if recheckDue or base.blizzardArtDirty then
-				if recheckDue then base.blizzardArtDirty = true end
-				SyncBlizzardArt()
-			end
+			if base.blizzardArtDirty then SyncBlizzardArt() end
 
 			local cull = base.cull
 			if viewChanged or cull.dirty or cull.pending or cull.version ~= cull.textureVersion then cull.RunProfiled() end
@@ -4277,7 +4196,13 @@ loader:SetScript(
 		if event == "MAP_EXPLORATION_UPDATED" then
 			if container then
 				container.built = nil
-				if WorldMapFrame:IsShown() then WildMaps:RefreshZoneDetail() end
+				if WorldMapFrame ~= nil and WorldMapFrame:IsShown() and not loader.explorePending then
+					loader.explorePending = true
+					C_Timer.After(0.15, function()
+						loader.explorePending = nil
+						if container and WorldMapFrame ~= nil and WorldMapFrame:IsShown() then WildMaps:RefreshZoneDetail() end
+					end)
+				end
 			end
 
 			return

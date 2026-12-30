@@ -81,16 +81,21 @@ end
 
 function WildMaps:PrintPlayerPosition()
 	local mapID = C_Map.GetBestMapForUnit("player")
+	if WildMaps:IsSecret(mapID) then mapID = nil end
 	local pos = mapID and C_Map.GetPlayerMapPosition(mapID, "player")
 	if pos ~= nil then
 		local x, y = pos:GetXY()
-		WildMaps:INFO(format("uiMapID: %s  %.3f, %.3f", tostring(mapID), x * 100, y * 100))
+		if not WildMaps:AnySecret(x, y) and type(x) == "number" and type(y) == "number" then
+			WildMaps:INFO(format("uiMapID: %s  %.3f, %.3f", tostring(mapID), x * 100, y * 100))
+		else
+			WildMaps:INFO(format("uiMapID: %s  secret map position", tostring(mapID)))
+		end
 	else
 		WildMaps:INFO(format("uiMapID: %s  no map position", tostring(mapID)))
 	end
 
 	local wy, wx, wz, instanceID = UnitPosition("player")
-	if wx ~= nil then
+	if wx ~= nil and not WildMaps:AnySecret(wy, wx, wz, instanceID) then
 		WildMaps:INFO(format("World: x %.2f, y %.2f, z %.2f, instanceID %s", wx, wy, wz or 0, tostring(instanceID)))
 	else
 		WildMaps:INFO("World position not available here")
@@ -264,7 +269,7 @@ function PinEdit.Track(mapID, entry)
 		entry.name = PinEdit.GetMapName(edit.dest)
 	end
 
-	for _, field in ipairs({"name", "instance", "target", "faction", "entrance"}) do
+	for _, field in ipairs({"name", "instance", "target", "faction", "entrance", "pair"}) do
 		if edit[field] ~= nil then entry[field] = edit[field] end
 	end
 	if edit.path == false then
@@ -299,6 +304,7 @@ function PinEdit.GetAddEntry(record)
 	entry.target = record.target
 	entry.faction = record.faction or ((entry.kind == "pier" or entry.kind == "flight") and "Neutral" or nil)
 	entry.entrance = record.entrance
+	entry.pair = record.pair
 	entry.path = PinEdit.ClonePath(record.path)
 	entry.loop = record.loop == true
 	entry.speed = tonumber(record.speed)
@@ -328,7 +334,7 @@ function WildMaps:ApplyPinEdits(mapID, list, enabledKinds)
 end
 
 function WildMaps:GetDebugInstancePins(info, skipRefresh)
-	if info.key == nil then return nil end
+	if info == nil or info.key == nil then return nil end
 	local mapKey = "instance:" .. info.key
 	PinEdit.instanceMapKey = mapKey
 	if PinEdit.instanceRows[mapKey] ~= nil then return PinEdit.instanceRows[mapKey] end
@@ -370,7 +376,7 @@ function WildMaps:GetDebugInstancePins(info, skipRefresh)
 			row.speed = entry.speed
 		end
 		if entry.kind == "item" and row[4] == nil then row[4] = 134400 end
-		row.debugEntry, row.debugMapKey = entry, mapKey
+		if debugging then row.debugEntry, row.debugMapKey = entry, mapKey end
 		tinsert(rows, row)
 	end
 	PinEdit.instanceRows[mapKey] = rows
@@ -797,7 +803,7 @@ function PinEdit.ResetAll()
 		entry.instanceMap = entry.origInstanceMap
 		entry.instanceMapLevel = entry.origInstanceMapLevel
 		entry.name = entry.origName
-		for _, field in ipairs({"instance", "target", "faction", "entrance"}) do
+		for _, field in ipairs({"instance", "target", "faction", "entrance", "pair"}) do
 			entry[field] = entry["orig" .. field:sub(1, 1):upper() .. field:sub(2)]
 		end
 		entry.path = PinEdit.ClonePath(entry.origPath)
@@ -813,6 +819,7 @@ function PinEdit.ResetAll()
 		MAUTTAB["PINADDS"] = {}
 	end
 	if WildMaps.InstanceRouteDebug ~= nil then WildMaps.InstanceRouteDebug:ResetAll(PinEdit.GetRouteHost()) end
+	if WildMaps.InvalidateInstanceLevelPairs ~= nil then WildMaps:InvalidateInstanceLevelPairs() end
 
 	wipe(PinEdit.addEntries)
 	PinEdit.selected = nil
@@ -837,7 +844,7 @@ function PinEdit.CreateWindow(name, width, height)
 end
 
 function PinEdit.CreateTypeDropdown(parent)
-	local modern = WildMaps:CheckTemplates("WowStyle1DropdownTemplate")
+	local modern = not WildMaps:IsForever() and not WildMaps:IsGamepadUI() and WildMaps:CheckTemplates("WowStyle1DropdownTemplate")
 	local dropdown = modern and CreateFrame("DropdownButton", nil, parent, "WowStyle1DropdownTemplate") or WildMaps:CreateButton(nil, parent)
 	dropdown:SetSize(160, 24)
 	local function Select(index)
@@ -1436,6 +1443,12 @@ function WildMaps:ToggleDebugMaskWindow()
 		return
 	end
 
+	if InCombatLockdown() then
+		WildMaps:INFO("Cannot open world map in combat.")
+
+		return
+	end
+
 	WorldMapFrame:Show()
 	if window == nil then
 		window = PinEdit.CreateWindow("WildMapsDebugMasks", 340, 416)
@@ -1602,8 +1615,20 @@ function WildMaps:PrintTaintReport()
 		counts[line] = (counts[line] or 0) + 1
 	end
 
+	local function CanAccessTable(tab)
+		if type(tab) ~= "table" or WildMaps:IsSecret(tab) then return false end
+		if canaccesstable ~= nil then return canaccesstable(tab) == true end
+		if issecrettable ~= nil then
+			local ok, secret = pcall(issecrettable, tab)
+			if ok and secret == true then return false end
+		end
+
+		return true
+	end
+
 	local function Check(label, tab)
-		if type(tab) ~= "table" or seen[tab] then return end
+		if not CanAccessTable(tab) or seen[tab] then return end
+		if tab.IsForbidden ~= nil and tab:IsForbidden() then return end
 		seen[tab] = true
 		for key, value in pairs(tab) do
 			if type(key) == "string" then
@@ -1688,7 +1713,8 @@ function WildMaps:PrintTaintReport()
 	Check("UISpecialFrames", UISpecialFrames)
 
 	local function CheckEntries(label, tab)
-		if type(tab) ~= "table" then return end
+		if not CanAccessTable(tab) then return end
+		if tab.IsForbidden ~= nil and tab:IsForbidden() then return end
 		for key, value in pairs(tab) do
 			local ok, secure, owner = pcall(issecurevariable, tab, key)
 			if ok and not secure then
@@ -2161,10 +2187,12 @@ function InstProbe.PickTaxiNodes()
 	local fBit = 3
 	if UnitFactionGroup ~= nil then
 		local f = UnitFactionGroup("player")
-		if f == "Alliance" then
-			fBit = 1
-		elseif f == "Horde" then
-			fBit = 2
+		if not InstProbe.IsSecret(f) then
+			if f == "Alliance" then
+				fBit = 1
+			elseif f == "Horde" then
+				fBit = 2
+			end
 		end
 	end
 	local avail = {}

@@ -47,7 +47,8 @@ function Render.GetStateKey()
 
 		return format("map closed (%s/%s)", combat, place)
 	end
-	local scroll = WorldMapFrame.ScrollContainer
+	local scroll = WorldMapFrame and WorldMapFrame.ScrollContainer
+	if scroll == nil then return "map closed (no scroll)" end
 	local scale = WildMaps:GetCanvasScale(scroll) or 0
 	local sx, sy = WildMaps:GetCanvasScroll(scroll)
 	local x, y = sx or 0, sy or 0
@@ -106,7 +107,7 @@ function Render.OnFrame(state, delta, lua, key, prevKey, gcText, top, prevHistor
 		Render.lastStateSample = now
 		Render.countedLastFrame = true
 		if Core ~= nil and Core.MarkSelfCostFrame ~= nil then Core.MarkSelfCostFrame() end
-		local results = Render.MeasureLayers()
+		local results = Render.MeasureLayers(true)
 		local textures, masks = 0, 0
 		for _, stats in pairs(results) do
 			textures, masks = textures + stats.textures, masks + stats.masks
@@ -148,7 +149,7 @@ end
 
 function Render.ReportLines(lines)
 	tinsert(lines, "")
-	tinsert(lines, "Map context: " .. ((WorldMapFrame and WorldMapFrame:IsShown()) and Render.BenchContext() or "map closed"))
+	tinsert(lines, "Map context: " .. ((WorldMapFrame and WorldMapFrame:IsShown() and WorldMapFrame.ScrollContainer) and Render.BenchContext() or "map closed"))
 	tinsert(lines, "tex / masks per state are averaged texture counts (every " .. Render.stateSampleInterval .. " s while the map is open); hitches skip the frame after each count (profiler's own cost)")
 	tinsert(lines, "")
 	tinsert(lines, format("Hitches >= %d ms (last %d): time, state, frame ms, WildMaps lua ms, memory change (gc = Lua garbage collection ran), top self ms", Render.hitchThreshold * 1000, Render.hitchMax))
@@ -272,13 +273,17 @@ function Render.GetAlpha(region)
 end
 
 function Render.CountRegion(region, stats)
-	if not region:IsVisible() then return end
+	if region == nil or (region.IsForbidden ~= nil and region:IsForbidden()) then return end
+	local visible = region:IsVisible()
+	if WildMaps:IsSecret(visible) or not visible then return end
 	local kind = region:GetObjectType()
+	if WildMaps:IsSecret(kind) then return end
 	if kind == "MaskTexture" then
 		stats.masks = stats.masks + 1
 	elseif kind == "Texture" or kind == "Line" then
 		stats.textures = stats.textures + 1
-		if Render.GetAlpha(region) < Render.render.faintAlpha then stats.faint = stats.faint + 1 end
+		local alpha = Render.GetAlpha(region)
+		if not WildMaps:IsSecret(alpha) and type(alpha) == "number" and alpha < Render.render.faintAlpha then stats.faint = stats.faint + 1 end
 	elseif kind == "FontString" then
 		stats.text = stats.text + 1
 	end
@@ -298,7 +303,9 @@ function Render.CountChildren(stats, skip, ...)
 end
 
 function Render.CountFrame(frame, stats, skip)
-	if not frame:IsVisible() then return end
+	if frame == nil or (frame.IsForbidden ~= nil and frame:IsForbidden()) then return end
+	local visible = frame:IsVisible()
+	if WildMaps:IsSecret(visible) or not visible then return end
 	stats.frames = stats.frames + 1
 	Render.CountRegions(stats, frame:GetRegions())
 	Render.CountChildren(stats, skip, frame:GetChildren())
@@ -308,7 +315,7 @@ function Render.NewStats()
 	return {frames = 0, textures = 0, masks = 0, faint = 0, text = 0}
 end
 
-function Render.MeasureLayers()
+function Render.MeasureLayers(skipCanvas)
 	local render = Render.render
 	local owner = {}
 	local framesOf = {}
@@ -330,8 +337,10 @@ function Render.MeasureLayers()
 	end
 
 	local canvas = Render.NewStats()
-	local child = WorldMapFrame and WorldMapFrame.ScrollContainer and WorldMapFrame.ScrollContainer.Child
-	if child then Render.CountFrame(child, canvas, {}) end
+	if not skipCanvas then
+		local child = WorldMapFrame and WorldMapFrame.ScrollContainer and WorldMapFrame.ScrollContainer.Child
+		if child then Render.CountFrame(child, canvas, {}) end
+	end
 
 	return results, canvas, owner
 end
@@ -541,7 +550,8 @@ function Render.BenchSetLayers(states)
 end
 
 function Render.BenchContext()
-	local scroll = WorldMapFrame.ScrollContainer
+	local scroll = WorldMapFrame and WorldMapFrame.ScrollContainer
+	if scroll == nil then return "no scroll" end
 	local mapID = WorldMapFrame:GetMapID()
 	local info = mapID and C_Map.GetMapInfo(mapID)
 	local width, height = scroll:GetSize()
@@ -571,7 +581,7 @@ function Render.BenchFinish(bench, aborted)
 	local canvas = bench.canvas
 	tinsert(lines, format("  %-20s %4d / %5d / %4d / %4d", "whole canvas", canvas.frames, canvas.textures, canvas.masks, canvas.faint))
 	local text = table.concat(lines, "\n")
-	if type(MAUTTAB) == "table" then MAUTTAB["BENCH"] = lines end
+	WildMaps.lastBench = lines
 	Render.ShowBenchText(text)
 end
 
@@ -619,7 +629,7 @@ function WildMaps:RunRenderBenchmark()
 		return
 	end
 
-	if not WorldMapFrame:IsShown() then
+	if WorldMapFrame == nil or not WorldMapFrame:IsShown() or WorldMapFrame.ScrollContainer == nil then
 		WildMaps:INFO("Open the world map first, set the view you want to measure, then run the benchmark again")
 
 		return

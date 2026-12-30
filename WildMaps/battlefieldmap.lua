@@ -11,24 +11,28 @@ local foreign = false
 local lastScale = 1
 local sizing = nil
 local edgePanGuarded = false
+local combatPending = false
 local function Enabled()
 	if WildMaps.IsModuleEnabled ~= nil and not WildMaps:IsModuleEnabled("BATTLEFIELDMAP") then return false end
 	return type(MAUTTAB) ~= "table" or MAUTTAB["BATTLEFIELDMAPSCALE"] ~= false
 end
 
-local function CheckForeign()
-	if not foreign and math.abs(frame:GetScale() - lastScale) > SCALE_EPSILON then foreign = true end
-	if foreign then grip:Hide() end
-
-	return foreign
-end
-
 local function IsFinite(value)
+	if WildMaps:IsSecret(value) then return false end
+
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
 end
 
 local function IsFinitePositive(value)
 	return IsFinite(value) and value > 0
+end
+
+local function CheckForeign()
+	local s = frame:GetScale()
+	if not foreign and IsFinitePositive(s) and math.abs(s - lastScale) > SCALE_EPSILON then foreign = true end
+	if foreign then grip:Hide() end
+
+	return foreign
 end
 
 local function ToUi()
@@ -72,6 +76,11 @@ end
 
 local function SetScale(value)
 	if not IsFinitePositive(value) then return end
+	if InCombatLockdown() and frame.IsProtected ~= nil and frame:IsProtected() then
+		combatPending = true
+
+		return
+	end
 	lastScale = value
 	local current = frame:GetScale()
 	if not IsFinitePositive(current) or math.abs(current - value) > SCALE_EPSILON then frame:SetScale(value) end
@@ -115,16 +124,6 @@ local function Apply()
 	UpdateGrip()
 end
 
-local function OnSizing()
-	if sizing == nil then return end
-	local x, y = WildMaps:GetCursorUi()
-	if not IsFinite(x) or not IsFinite(y) then return end
-	local w = sizing.width + x - sizing.x
-	local h = sizing.height + sizing.y - y
-	SetScale(ClampScale(sizing.scale * max(w / sizing.width, h / sizing.height)))
-	WildMaps:ShowScaleGripTooltip(grip)
-end
-
 local function StopSizing()
 	if sizing == nil then return end
 	sizing = nil
@@ -135,8 +134,23 @@ local function StopSizing()
 	Apply()
 end
 
+local function OnSizing()
+	if sizing == nil then return end
+	if InCombatLockdown() and frame.IsProtected ~= nil and frame:IsProtected() then
+		StopSizing()
+
+		return
+	end
+	local x, y = WildMaps:GetCursorUi()
+	if not IsFinite(x) or not IsFinite(y) then return end
+	local w = sizing.width + x - sizing.x
+	local h = sizing.height + sizing.y - y
+	SetScale(ClampScale(sizing.scale * max(w / sizing.width, h / sizing.height)))
+	WildMaps:ShowScaleGripTooltip(grip)
+end
+
 local function StartSizing(_, button)
-	if button ~= "LeftButton" or CheckForeign() then return end
+	if button ~= "LeftButton" or CheckForeign() or (InCombatLockdown() and frame.IsProtected ~= nil and frame:IsProtected()) then return end
 	local x, y = WildMaps:GetCursorUi()
 	local w, h = GetUnitSize()
 	local s = frame:GetScale()
@@ -191,6 +205,15 @@ local function Init()
 			if not foreign and sizing == nil then UpdateGrip() end
 		end
 	)
+
+	local regen = CreateFrame("FRAME")
+	regen:RegisterEvent("PLAYER_REGEN_ENABLED")
+	regen:SetScript("OnEvent", function()
+		if combatPending then
+			combatPending = false
+			Apply()
+		end
+	end)
 
 	if frame:IsShown() then Apply() end
 

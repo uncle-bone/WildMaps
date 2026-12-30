@@ -93,6 +93,7 @@ function WildMaps:SetDesign(value, fromShared)
 	RareAlert:ApplyDesign()
 	if WildMaps.SetUIDesign ~= nil then WildMaps:SetUIDesign(value) end
 	if WildMaps.MapSearch ~= nil and WildMaps.MapSearch.ApplyDesign ~= nil then WildMaps.MapSearch.ApplyDesign() end
+	if WildMaps.NavWidget ~= nil and WildMaps.NavWidget.ApplyTheme ~= nil then WildMaps.NavWidget:ApplyTheme() end
 	if WildMaps.CommDebug ~= nil and WildMaps.CommDebug.OnDesignChanged ~= nil then WildMaps.CommDebug:OnDesignChanged() end
 	if not fromShared and WildMaps.SetSharedSetting ~= nil then WildMaps:SetSharedSetting("DESIGN", value) end
 	if WildMaps.SyncDesignControl ~= nil then WildMaps:SyncDesignControl(value) end
@@ -262,7 +263,7 @@ function RareAlert:GetUnitName(unit, info)
 end
 
 function RareAlert:CheckUnit(unit, allowElite, force)
-	if unit == nil or (not force and not self:IsEnabledHere()) then return false end
+	if unit == nil or IsSecret(unit) or type(unit) ~= "string" or (not force and not self:IsEnabledHere()) then return false end
 	local exists = UnitExists(unit)
 	if IsSecret(exists) or not exists then return false end
 	local key, info = self:IdentifyUnit(unit, allowElite)
@@ -299,11 +300,33 @@ function RareAlert:Announce(name)
 	if PlaySound and SOUNDKIT and SOUNDKIT.RAID_WARNING then pcall(PlaySound, SOUNDKIT.RAID_WARNING, "Master") end
 end
 
+function RareAlert:Plain(func, ...)
+	if func == nil then return nil end
+	local value = func(...)
+	if IsSecret(value) then return nil end
+
+	return value
+end
+
 function RareAlert:Rescan()
 	if not self:IsOwner() then return end
 	if self.shownKey == nil and not self:IsEnabledHere() and next(self.pending) == nil then return end
 	for _, unit in ipairs(self.scanUnits) do
+		if next(self.pending) ~= nil and self:Plain(UnitExists, unit) and self:Plain(UnitIsDead, unit) then
+			local deadKey = self:IdentifyUnit(unit)
+			if deadKey ~= nil and self.pending[deadKey] ~= nil then
+				self.pending[deadKey] = nil
+				self.seen[deadKey] = true
+			end
+		end
+
 		if not self:RefreshShown(unit) then self:CheckUnit(unit) end
+	end
+
+	if not self:IsEnabledHere() then
+		wipe(self.pending)
+
+		return
 	end
 
 	for key, entry in pairs(self.pending) do
@@ -633,18 +656,21 @@ end
 
 function RareAlert:ApplyTargetMacros(frame, unit, name, names)
 	if #names > 0 then
-		self:SetTargetMacros(frame, self:BuildCandidateMacros(names))
+		local target, mark = self:BuildCandidateMacros(names)
+		if target ~= nil then
+			self:SetTargetMacros(frame, target, mark)
 
-		return true
+			return true
+		end
 	end
 
-	if not IsSecret(name) then
+	if type(name) == "string" and name ~= "" and not IsSecret(name) then
 		self:SetTargetMacros(frame, "/target " .. name)
 
 		return true
 	end
 
-	if unit ~= nil and unit ~= "mouseover" then
+	if unit ~= nil and not IsSecret(unit) and unit ~= "mouseover" then
 		self:SetTargetMacros(frame, "/target " .. unit)
 
 		return true
@@ -690,7 +716,8 @@ function RareAlert:ApplyPortrait(frame, unit, boss, preserveExisting)
 	end
 
 	local priority = self:GetUnitPriority(unit)
-	if unit ~= nil and UnitExists(unit) and SetPortraitTexture and (not preserveExisting or not self.shownPortraitApplied or priority >= (self.shownPortraitPriority or 0)) then
+	local exists = unit ~= nil and not IsSecret(unit) and self:Plain(UnitExists, unit)
+	if exists and SetPortraitTexture and (not preserveExisting or not self.shownPortraitApplied or priority >= (self.shownPortraitPriority or 0)) then
 		local visible = UnitIsVisible == nil or UnitIsVisible(unit)
 		if (IsSecret(visible) or visible) and pcall(SetPortraitTexture, frame.rarePortrait, unit) then
 			self.shownPortraitApplied = true
@@ -738,7 +765,7 @@ function RareAlert:MatchesShown(key, info)
 end
 
 function RareAlert:RefreshShown(unit)
-	if self.shownKey == nil or self.frame == nil or not self.frame:IsShown() or unit == nil then return false end
+	if self.shownKey == nil or self.frame == nil or not self.frame:IsShown() or unit == nil or IsSecret(unit) or type(unit) ~= "string" then return false end
 	local exists = UnitExists(unit)
 	if IsSecret(exists) or not exists then return false end
 	local dead = UnitIsDead(unit)
@@ -777,7 +804,7 @@ function RareAlert:RefreshShownFromScan()
 end
 
 function RareAlert:CheckDeath(unit)
-	if self.shownKey == nil or self.frame == nil or not self.frame:IsShown() or unit == nil then return end
+	if self.shownKey == nil or self.frame == nil or not self.frame:IsShown() or unit == nil or IsSecret(unit) or type(unit) ~= "string" then return end
 	local exists = UnitExists(unit)
 	if IsSecret(exists) or not exists then return end
 	local dead = UnitIsDead(unit)

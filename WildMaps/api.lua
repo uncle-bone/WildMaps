@@ -88,6 +88,7 @@ function Ext.BuildEntry(ext, raw, sourceMapID)
 	if type(raw) ~= "table" then return nil end
 	local x, y = tonumber(raw.x), tonumber(raw.y)
 	if x == nil or y == nil then return nil end
+	local fallbackIcon = (ext.atlas ~= nil and WildMaps.FindAtlas ~= nil and WildMaps:FindAtlas(ext.atlas)) or ext.icon
 
 	return {
 		kind = ext.kind,
@@ -100,7 +101,7 @@ function Ext.BuildEntry(ext, raw, sourceMapID)
 		name = raw.name or ext.label,
 		subtitle = raw.subtitle,
 		lines = raw.lines,
-		icon = raw.icon or ext.icon,
+		icon = raw.icon or fallbackIcon,
 		data = raw.data,
 		raw = raw,
 	}
@@ -242,7 +243,7 @@ function WildMaps:IsExternalPinCategoryShownOnMinimap(id)
 	if not Ext.AreAncestorsShown(ext, nil, true) then return false end
 	if not WildMaps:IsPinCategoryEnabled(ext.key) or WildMaps:ArePinsHidden() then return false end
 
-	return WildMaps:GetPinScopeSetting(ext.key, ext.defaultZone, false)
+	return WildMaps:GetConfig(ext.key .. "_MINIMAP", ext.defaultMinimap) == true and WildMaps:GetPinScopeSetting(ext.key, ext.defaultZone, false)
 end
 
 function WildMaps:GetExternalWorldState(mapID)
@@ -291,7 +292,9 @@ function WildMaps:GetExternalWorldItems(mapID)
 	if mapID == nil or #Ext.order == 0 then return nil end
 	local state = WildMaps:GetExternalWorldState(mapID)
 	if state == "" then return nil end
-	local cacheKey = format("%d:%s:%d", mapID, state, Ext.version)
+	local oneMap = WildMaps.IsOneMap ~= nil and WildMaps:IsOneMap() and WildMaps.IsZoneDetailMap ~= nil and WildMaps:IsZoneDetailMap(mapID) == true
+	local space = oneMap and WildMaps:GetZoneDetailSpace() or 0
+	local cacheKey = format("%d:%s:%d:%d:%d", mapID, state, Ext.version, oneMap and 1 or 0, space or 0)
 	local cached = Ext.worldCache[cacheKey]
 	if cached ~= nil then return cached or nil end
 
@@ -315,17 +318,16 @@ function WildMaps:GetExternalWorldItems(mapID)
 		end
 	end
 
-	local oneMap = WildMaps.IsOneMap ~= nil and WildMaps:IsOneMap() and WildMaps.IsZoneDetailMap ~= nil and WildMaps:IsZoneDetailMap(mapID) == true
 	local azeroth = not oneMap and WildMaps:IsAzerothMap(mapID)
 	if (oneMap or azeroth) and C_Map ~= nil and C_Map.GetMapRectOnMap ~= nil then
-		local space = oneMap and WildMaps:GetZoneDetailSpace() or mapID
+		local targetSpace = oneMap and space or mapID
 		local hostLeft, hostRight, hostTop, hostBottom = 0, 1, 0, 1
-		if mapID ~= space then hostLeft, hostRight, hostTop, hostBottom = C_Map.GetMapRectOnMap(mapID, space) end
+		if mapID ~= targetSpace then hostLeft, hostRight, hostTop, hostBottom = C_Map.GetMapRectOnMap(mapID, targetSpace) end
 		if hostLeft ~= nil and hostRight > hostLeft and hostBottom > hostTop then
 			local hostW, hostH = hostRight - hostLeft, hostBottom - hostTop
 			local sources = oneMap and WildMaps:GetZoneDetailSources() or WildMaps:GetAzerothPinSources(mapID)
 			for _, sourceID in ipairs(sources or {}) do
-				if sourceID ~= mapID then Ext.AppendProjectedSource(items, active, sourceID, space, hostLeft, hostTop, hostW, hostH) end
+				if sourceID ~= mapID then Ext.AppendProjectedSource(items, active, sourceID, targetSpace, hostLeft, hostTop, hostW, hostH) end
 			end
 		end
 	end
@@ -472,11 +474,11 @@ function API.RegisterPinCategory(id, def)
 	return RegisterInternal(id, def, false)
 end
 
-function API.UnregisterPinCategory(id)
+local function UnregisterInternal(id, silent)
 	local ext = Ext.byID[id]
 	if ext == nil then return false end
 	for _, child in ipairs(Ext.GetChildren(id)) do
-		API.UnregisterPinCategory(child.id)
+		UnregisterInternal(child.id, true)
 	end
 
 	Ext.byID[id] = nil
@@ -488,16 +490,22 @@ function API.UnregisterPinCategory(id)
 	end
 
 	Ext.UnregisterVisibility(ext)
-	Ext.BumpVersion()
-	if WildMaps.SyncExternalPinToggles ~= nil then
-		WildMaps:SyncExternalPinToggles()
-	elseif WildMaps.UnregisterExternalPinToggle ~= nil then
-		WildMaps:UnregisterExternalPinToggle(id)
+	if not silent then
+		Ext.BumpVersion()
+		if WildMaps.SyncExternalPinToggles ~= nil then
+			WildMaps:SyncExternalPinToggles()
+		elseif WildMaps.UnregisterExternalPinToggle ~= nil then
+			WildMaps:UnregisterExternalPinToggle(id)
+		end
+
+		if WildMaps.RefreshPins ~= nil then WildMaps:RefreshPins() end
 	end
 
-	if WildMaps.RefreshPins ~= nil then WildMaps:RefreshPins() end
-
 	return true
+end
+
+function API.UnregisterPinCategory(id)
+	return UnregisterInternal(id, false)
 end
 
 function API.IsPinCategoryShown(id, mapID)
@@ -511,7 +519,8 @@ end
 function API.SetPinCategoryShown(id, shown, worldScope)
 	local ext = Ext.byID[id]
 	if ext == nil then return false end
-	local azeroth = worldScope == true and not ext.zoneOnly
+	if worldScope == true and ext.zoneOnly then return false end
+	local azeroth = worldScope == true
 	local val = shown == true
 	if azeroth then
 		WildMaps:SetPinAzerothShown(ext.key, ext.defaultZone, val)
