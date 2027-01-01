@@ -863,11 +863,15 @@ end
 
 local function GetPlayerZonePos(mapID)
 	if mapID == nil or C_Map == nil then return nil end
+	if WildMaps.GetPlayerMapPos ~= nil then
+		local ok, x, y = pcall(WildMaps.GetPlayerMapPos, mapID)
+		if ok and ValidMapPos(x, y) then return x, y end
+	end
 	if C_Map.GetPlayerMapPosition ~= nil then
 		local ok, pos = pcall(C_Map.GetPlayerMapPosition, mapID, "player")
 		if ok and pos ~= nil and pos.GetXY ~= nil then
-			local x, y = pos:GetXY()
-			if ValidMapPos(x, y) then return x, y end
+			local okXY, x, y = pcall(pos.GetXY, pos)
+			if okXY and ValidMapPos(x, y) then return x, y end
 		end
 	end
 	local wx, wy, instanceID = GetPlayerWorldPos()
@@ -875,13 +879,9 @@ local function GetPlayerZonePos(mapID)
 	if instanceID ~= nil and C_Map.GetMapPosFromWorldPos ~= nil and CreateVector2D ~= nil then
 		local ok, _, pos = pcall(C_Map.GetMapPosFromWorldPos, instanceID, CreateVector2D(wx, wy), mapID)
 		if ok and pos ~= nil and pos.GetXY ~= nil then
-			local x, y = pos:GetXY()
-			if ValidMapPos(x, y) then return x, y end
+			local okXY, x, y = pcall(pos.GetXY, pos)
+			if okXY and ValidMapPos(x, y) then return x, y end
 		end
-	end
-	if WildMaps.GetPlayerMapPos ~= nil then
-		local ok, x, y = pcall(WildMaps.GetPlayerMapPos, mapID)
-		if ok and ValidMapPos(x, y) then return x, y end
 	end
 	return nil
 end
@@ -1199,11 +1199,21 @@ local function AddDetailWorldTile(out, ctx)
 	})
 end
 
+local function WorldTerrainWanted(mapID)
+	local ZD = WildMaps.ZoneDetail
+	if type(ZD) == "table" and type(ZD.GetStyle) == "function" then
+		local ok, style = pcall(ZD.GetStyle, mapID)
+		if ok and style == "MAP" then return false end
+	end
+	return true
+end
+
 local function BuildWorldTiles(ctx)
 	local out = {}
 	local ML = GetMinimapLayer()
 	if ctx.artKind == "painted" then
 		AddPaintedWorldTiles(out, ctx.entry)
+		if ML ~= nil and WorldTerrainWanted(ctx.mapID) then AddTerrainWorldTiles(out, ctx, ML) end
 	elseif ctx.artKind == "detail" then
 		AddDetailWorldTile(out, ctx)
 	elseif ML ~= nil then
@@ -1243,7 +1253,7 @@ local function EnsureWorldArrow()
 		worldArrow.tex = worldArrow:CreateTexture(nil, "OVERLAY")
 		worldArrow.tex:SetAllPoints(worldArrow)
 		worldArrow.tex:SetTexture("Interface\\AddOns\\WildMaps\\shared\\InstanceMap\\player_pointer")
-		if worldArrow.tex.SetTexCoord ~= nil then worldArrow.tex:SetTexCoord(16 / 64, 48 / 64, 39 / 64, 1) end
+		if worldArrow.tex.SetTexCoord ~= nil then worldArrow.tex:SetTexCoord(16 / 64, 48 / 64, 0, 25 / 64) end
 		if worldArrow.tex.SetVertexColor ~= nil then worldArrow.tex:SetVertexColor(1, 0.86, 0.35) end
 		worldArrow:Hide()
 	end
@@ -1272,7 +1282,7 @@ local function UpdateWorldArrow(aw, ah)
 	end
 	if facing ~= nil and (world.arrowFacing == nil or math.abs(facing - world.arrowFacing) > 0.005) then
 		world.arrowFacing = facing
-		if arrow.tex ~= nil and arrow.tex.SetRotation ~= nil then arrow.tex:SetRotation(facing + math.pi) end
+		if arrow.tex ~= nil and arrow.tex.SetRotation ~= nil then arrow.tex:SetRotation(facing) end
 	end
 	if not arrow:IsShown() then arrow:Show() end
 end
