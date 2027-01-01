@@ -4243,5 +4243,11 @@ WildMaps.ZoneDetail = {
 	GetHostRect = GetHostRect,
 	RawSpaceRect = RawSpaceRect,
 	MinimapLayer = MinimapLayer,
+	ResolveWorldArtFile = function(fileID, mapID) return base.ResolveWorldArtFile(fileID, mapID, true) end,
+	GetUndergroundArt = function(mapID)
+		local detail = UNDERGROUND[mapID]
+		if detail == nil then return nil end
+		return "Interface\\AddOns\\WildMaps\\media\\" .. tostring(detail[1]), detail[2], detail[3]
+	end,
 }
 WildMaps.ProfileTable("MinimapLayer", MinimapLayer)

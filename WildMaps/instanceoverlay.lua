@@ -697,6 +697,8 @@ end
 local WORLD_SPACES = {947, 1945, 2521}
 local CONTINENT_IDS = {1414, 1415, 1945, 2521}
 local INTERIOR_KINDS = {"cave", "building"}
+local ZONE_MAP_TYPE = 3
+local INTERIOR_ZONE_TILE_CAP = 300
 local worldInfoCache = {}
 
 local function AutoOpenEnabled()
@@ -710,6 +712,60 @@ end
 local function GetMinimapLayer()
 	local ZD = WildMaps.ZoneDetail
 	return type(ZD) == "table" and ZD.MinimapLayer or nil
+end
+
+local function ValidNumber(v)
+	return type(v) == "number" and not IsSecret(v)
+end
+
+local function ValidMapPos(x, y)
+	if not ValidNumber(x) or not ValidNumber(y) then return false end
+	return x > 0 or y > 0
+end
+
+local function GetPlayerWorldPos()
+	if UnitPosition == nil then return nil end
+	local ok, wx, wy, _, instanceID = pcall(UnitPosition, "player")
+	if not ok or not ValidNumber(wx) or not ValidNumber(wy) then return nil end
+	if not ValidNumber(instanceID) then instanceID = nil end
+	return wx, wy, instanceID
+end
+
+local function ResolveArtFile(fileID, mapID)
+	local ZD = WildMaps.ZoneDetail
+	if fileID ~= nil and type(ZD) == "table" and type(ZD.ResolveWorldArtFile) == "function" then
+		local ok, resolved = pcall(ZD.ResolveWorldArtFile, fileID, mapID)
+		if ok and resolved ~= nil then return resolved end
+	end
+	return fileID
+end
+
+local function GetUndergroundArt(mapID)
+	local ZD = WildMaps.ZoneDetail
+	if mapID == nil or type(ZD) ~= "table" or type(ZD.GetUndergroundArt) ~= "function" then return nil end
+	local ok, file, north, west = pcall(ZD.GetUndergroundArt, mapID)
+	if ok and type(file) == "string" and ValidNumber(north) and ValidNumber(west) then return { file = file, north = north, west = west } end
+	return nil
+end
+
+local function GetWorldTransform(ctx, ML)
+	if ML == nil or ctx == nil or ctx.continentID == nil or type(ML.GetSources) ~= "function" or type(ML.GetTransform) ~= "function" then return nil, nil end
+	local list = ML.GetSources(ctx.continentID)
+	local source = type(list) == "table" and list[1] or nil
+	if source == nil then return nil, nil end
+	local ok, transform = pcall(ML.GetTransform, source)
+	if not ok or transform == nil then return nil, nil end
+	return transform, source
+end
+
+local function HasTerrainData(entry)
+	if entry == nil or entry.continentID == nil then return false end
+	local ML = GetMinimapLayer()
+	if ML == nil or type(ML.instances) ~= "table" or type(ML.GetTiles) ~= "function" then return false end
+	local instID = ML.instances[entry.continentID]
+	if instID == nil then return false end
+	local tiles = ML.GetTiles(instID)
+	return type(tiles) == "table" and next(tiles) ~= nil
 end
 
 local function FindZoneRect(mapID)
@@ -771,6 +827,7 @@ local function GetWorldAppearance(mapID)
 			break
 		end
 	end
+	local detail = GetUndergroundArt(mapID)
 	local entry = {
 		mapID = mapID,
 		name = type(info.name) == "string" and info.name or tostring(mapID),
@@ -779,6 +836,8 @@ local function GetWorldAppearance(mapID)
 		layer = layer,
 		files = files,
 		hasPainted = files ~= nil,
+		detail = detail,
+		hasDetail = detail ~= nil,
 		rect = rect,
 		spaceID = spaceID,
 		continentID = continentID
@@ -787,14 +846,44 @@ local function GetWorldAppearance(mapID)
 	return entry
 end
 
+local function GetZoneMapID(best)
+	if best == nil then return nil end
+	local id = best
+	for _ = 1, 10 do
+		local info = C_Map ~= nil and C_Map.GetMapInfo ~= nil and C_Map.GetMapInfo(id) or nil
+		if type(info) ~= "table" then return id end
+		local mapType = info.mapType
+		if not ValidNumber(mapType) or mapType <= ZONE_MAP_TYPE then return id end
+		local parent = info.parentMapID
+		if parent == nil or parent == id or parent <= 0 then return id end
+		id = parent
+	end
+	return id
+end
+
 local function GetPlayerZonePos(mapID)
-	if C_Map == nil or C_Map.GetPlayerMapPosition == nil or mapID == nil then return nil end
-	local pos = C_Map.GetPlayerMapPosition(mapID, "player")
-	if pos == nil or pos.GetXY == nil then return nil end
-	local x, y = pos:GetXY()
-	if type(x) ~= "number" or type(y) ~= "number" or IsSecret(x) or IsSecret(y) then return nil end
-	if x <= 0 and y <= 0 then return nil end
-	return x, y
+	if mapID == nil or C_Map == nil then return nil end
+	if C_Map.GetPlayerMapPosition ~= nil then
+		local ok, pos = pcall(C_Map.GetPlayerMapPosition, mapID, "player")
+		if ok and pos ~= nil and pos.GetXY ~= nil then
+			local x, y = pos:GetXY()
+			if ValidMapPos(x, y) then return x, y end
+		end
+	end
+	local wx, wy, instanceID = GetPlayerWorldPos()
+	if wx == nil then return nil end
+	if instanceID ~= nil and C_Map.GetMapPosFromWorldPos ~= nil and CreateVector2D ~= nil then
+		local ok, _, pos = pcall(C_Map.GetMapPosFromWorldPos, instanceID, CreateVector2D(wx, wy), mapID)
+		if ok and pos ~= nil and pos.GetXY ~= nil then
+			local x, y = pos:GetXY()
+			if ValidMapPos(x, y) then return x, y end
+		end
+	end
+	if WildMaps.GetPlayerMapPos ~= nil then
+		local ok, x, y = pcall(WildMaps.GetPlayerMapPos, mapID)
+		if ok and ValidMapPos(x, y) then return x, y end
+	end
+	return nil
 end
 
 local function FindPlayerInterior(ML, instID, yardX, yardY)
@@ -821,6 +910,14 @@ local function FindPlayerInterior(ML, instID, yardX, yardY)
 	return bestKind, bestPlace, bestTiles
 end
 
+local function WorldEntryKind(entry)
+	if entry == nil then return nil end
+	if entry.hasPainted and entry.rect ~= nil then return "painted" end
+	if entry.hasDetail and entry.rect ~= nil and entry.spaceID ~= nil and entry.spaceID ~= entry.mapID then return "detail" end
+	if entry.rect ~= nil and entry.continentID ~= nil and entry.spaceID ~= nil and HasTerrainData(entry) then return "terrain" end
+	return nil
+end
+
 local function ResolveWorldContext()
 	if InInstance() then return nil end
 	local best = GetPlayerMapID()
@@ -835,24 +932,21 @@ local function ResolveWorldContext()
 		if parent == nil or parent == id or parent <= 0 then break end
 		id = parent
 	end
-	local painted, terrain = nil, nil
+	local chosen, artKind = nil, nil
 	for _, mapID in ipairs(chain) do
 		local entry = GetWorldAppearance(mapID)
-		if entry ~= nil then
-			if entry.hasPainted and entry.rect ~= nil then
-				painted = entry
-				break
-			end
-			if terrain == nil and entry.continentID ~= nil and entry.rect ~= nil and entry.spaceID ~= nil then terrain = entry end
+		local kind = WorldEntryKind(entry)
+		if kind ~= nil then
+			chosen, artKind = entry, kind
+			break
 		end
 	end
-	local chosen = painted or terrain
 	if chosen == nil then return nil end
 	local px, py = GetPlayerZonePos(chosen.mapID)
 	local ctx = {
 		mapID = chosen.mapID,
 		name = chosen.name,
-		artKind = painted ~= nil and "painted" or "terrain",
+		artKind = artKind,
 		entry = chosen,
 		rect = chosen.rect,
 		spaceID = chosen.spaceID,
@@ -861,22 +955,34 @@ local function ResolveWorldContext()
 		py = py
 	}
 	local ML = GetMinimapLayer()
-	if ML ~= nil and chosen.continentID ~= nil and px ~= nil and py ~= nil then
-		local instID = type(ML.instances) == "table" and ML.instances[chosen.continentID] or nil
-		local yardX, yardY = nil, nil
-		if instID ~= nil and C_Map ~= nil and C_Map.GetWorldPosFromMapPos ~= nil and CreateVector2D ~= nil then
-			local ok, _, pos = pcall(C_Map.GetWorldPosFromMapPos, chosen.mapID, CreateVector2D(px, py))
-			if ok and pos ~= nil and pos.GetXY ~= nil then
-				local x, y = pos:GetXY()
-				if type(x) == "number" and type(y) == "number" and not IsSecret(x) and not IsSecret(y) then yardX, yardY = x, y end
+	if ML ~= nil and ctx.rect ~= nil and artKind == "detail" and chosen.detail ~= nil and type(ML.ToWorld) == "function" then
+		local transform = GetWorldTransform(ctx, ML)
+		if transform ~= nil then
+			local u1, v1 = ML.ToWorld(transform, chosen.detail.north, chosen.detail.west)
+			local u2, v2 = ML.ToWorld(transform, chosen.detail.north - 1024, chosen.detail.west - 1024)
+			if ValidNumber(u1) and ValidNumber(v1) and ValidNumber(u2) and ValidNumber(v2) then
+				local left, right, top, bottom = ctx.rect[1], ctx.rect[2], ctx.rect[3], ctx.rect[4]
+				ctx.detailRect = {
+					(math.min(u1, u2) - left) / (right - left),
+					(math.min(v1, v2) - top) / (bottom - top),
+					(math.max(u1, u2) - left) / (right - left),
+					(math.max(v1, v2) - top) / (bottom - top)
+				}
 			end
 		end
-		if instID ~= nil and yardX ~= nil and yardY ~= nil then
+		if ctx.detailRect == nil then ctx.detailRect = {0, 0, 1, 1} end
+	end
+	local zoneMapID = GetZoneMapID(best)
+	if ML ~= nil and chosen.continentID ~= nil and zoneMapID ~= nil and chosen.mapID == zoneMapID then
+		local instID = type(ML.instances) == "table" and ML.instances[chosen.continentID] or nil
+		local yardX, yardY, playerInst = GetPlayerWorldPos()
+		if instID ~= nil and yardX ~= nil and (playerInst == nil or playerInst == instID) then
 			local kind, place, tiles = FindPlayerInterior(ML, instID, yardX, yardY)
 			if place ~= nil then
 				ctx.interiorKind, ctx.interiorPlace, ctx.interiorTiles = kind, place, tiles
 				ctx.interiorKey = kind .. ":" .. tostring(place[10]) .. ":" .. tostring(place[1])
 			end
+			ctx.interiorAllowed = true
 		end
 	end
 	return ctx
@@ -913,7 +1019,7 @@ local function AddPaintedWorldTiles(out, entry)
 				local x0 = layer.tileWidth * (col - 1) / layer.layerWidth
 				local y0 = layer.tileHeight * (row - 1) / layer.layerHeight
 				tinsert(out, {
-					fileID = fid,
+					fileID = ResolveArtFile(fid, entry.mapID),
 					x0 = x0,
 					y0 = y0,
 					x1 = (layer.tileWidth * (col - 1) + pw) / layer.layerWidth,
@@ -926,16 +1032,6 @@ local function AddPaintedWorldTiles(out, entry)
 			end
 		end
 	end
-end
-
-local function GetWorldTransform(ctx, ML)
-	if ML == nil or ctx.continentID == nil or type(ML.GetSources) ~= "function" or type(ML.GetTransform) ~= "function" then return nil, nil end
-	local list = ML.GetSources(ctx.continentID)
-	local source = type(list) == "table" and list[1] or nil
-	if source == nil then return nil, nil end
-	local transform = ML.GetTransform(source)
-	if transform == nil then return nil, nil end
-	return transform, source
 end
 
 local function AddTerrainWorldTiles(out, ctx, ML)
@@ -986,18 +1082,14 @@ local function AddTerrainWorldTiles(out, ctx, ML)
 	end
 end
 
-local function AddInteriorWorldTiles(out, ctx, ML)
-	local c, tiles = ctx.interiorPlace, ctx.interiorTiles
-	if c == nil or tiles == nil or ctx.rect == nil or type(ML.ToWorld) ~= "function" then return end
-	local transform = GetWorldTransform(ctx, ML)
-	if transform == nil then return end
+local function AddInteriorTiles(out, ctx, ML, transform, c, tiles)
 	local ox, oy, cs, sn = c[2], c[3], c[4], c[5]
 	local left, right, top, bottom = ctx.rect[1], ctx.rect[2], ctx.rect[3], ctx.rect[4]
 	local function ToCanvas(wx, wy)
 		local u, v = ML.ToWorld(transform, wx, wy)
 		return (u - left) / (right - left), (v - top) / (bottom - top)
 	end
-	local minX, minY, maxX, maxY
+	local minX, minY, maxX, maxY, added = nil, nil, nil, nil, 0
 	for _, t in ipairs(tiles) do
 		local lx0, ly0, w, h = t[2], t[3], t[4], t[5]
 		if lx0 ~= nil and ly0 ~= nil and w ~= nil and h ~= nil and w > 0 and h > 0 and t[1] ~= nil then
@@ -1028,6 +1120,7 @@ local function AddInteriorWorldTiles(out, ctx, ML)
 						quad = {ulx, uly, llx, lly, urx, ury, lrx, lry},
 						interior = true
 					})
+					added = added + 1
 					if minX == nil or l < minX then minX = l end
 					if maxX == nil or r > maxX then maxX = r end
 					if minY == nil or tp < minY then minY = tp end
@@ -1036,7 +1129,74 @@ local function AddInteriorWorldTiles(out, ctx, ML)
 			end
 		end
 	end
-	if minX ~= nil then ctx.interiorRect = {minX, minY, maxX, maxY} end
+	return added, (minX ~= nil and {minX, minY, maxX, maxY} or nil)
+end
+
+local function AddInteriorWorldTiles(out, ctx, ML)
+	local c, tiles = ctx.interiorPlace, ctx.interiorTiles
+	if c == nil or tiles == nil or ctx.rect == nil or type(ML.ToWorld) ~= "function" then return end
+	local transform = GetWorldTransform(ctx, ML)
+	if transform == nil then return end
+	local _, rect = AddInteriorTiles(out, ctx, ML, transform, c, tiles)
+	if rect ~= nil then ctx.interiorRect = rect end
+end
+
+local function IsInteriorLayerEnabled(kind)
+	if kind == "cave" and WildMaps.IsMinimapCavesEnabled ~= nil then return WildMaps:IsMinimapCavesEnabled() end
+	if kind == "building" and WildMaps.IsMinimapBuildingsEnabled ~= nil then return WildMaps:IsMinimapBuildingsEnabled() end
+	return true
+end
+
+local function AddZoneInteriorTiles(out, ctx, ML)
+	if ctx.rect == nil or ctx.continentID == nil or ctx.spaceID == nil then return end
+	if type(ML.interiorLayers) ~= "table" or type(ML.GetInteriors) ~= "function" or type(ML.GetInteriorTemplates) ~= "function" or type(ML.ToWorld) ~= "function" or type(ML.ToYards) ~= "function" then return end
+	local instID = type(ML.instances) == "table" and ML.instances[ctx.continentID] or nil
+	if instID == nil then return end
+	local transform = GetWorldTransform(ctx, ML)
+	if transform == nil then return end
+	local left, right, top, bottom = ctx.rect[1], ctx.rect[2], ctx.rect[3], ctx.rect[4]
+	local ax, ay = ML.ToYards(transform, left, top)
+	local bx, by = ML.ToYards(transform, right, bottom)
+	if ax == nil or ay == nil or bx == nil or by == nil then return end
+	local minX, maxX = math.min(ax, bx), math.max(ax, bx)
+	local minY, maxY = math.min(ay, by), math.max(ay, by)
+	local added = 0
+	for _, kind in ipairs(INTERIOR_KINDS) do
+		local spec = ML.interiorLayers[kind]
+		if spec ~= nil and IsInteriorLayerEnabled(kind) then
+			local list = ML.GetInteriors(spec, instID)
+			local templates = ML.GetInteriorTemplates(spec)
+			if type(list) == "table" and type(templates) == "table" then
+				for _, c in ipairs(list) do
+					if c[7] >= minX and c[6] <= maxX and c[9] >= minY and c[8] <= maxY then
+						local key = kind .. ":" .. tostring(c[10]) .. ":" .. tostring(c[1])
+						local tiles = templates[c[1]]
+						if tiles ~= nil and key ~= ctx.interiorKey then
+							added = added + AddInteriorTiles(out, ctx, ML, transform, c, tiles)
+							if added >= INTERIOR_ZONE_TILE_CAP then return end
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+local function AddDetailWorldTile(out, ctx)
+	local detail = ctx.entry ~= nil and ctx.entry.detail or nil
+	local r = ctx.detailRect
+	if detail == nil or r == nil then return end
+	tinsert(out, {
+		fileID = detail.file,
+		x0 = r[1],
+		y0 = r[2],
+		x1 = r[3],
+		y1 = r[4],
+		u0 = 0,
+		v0 = 0,
+		u1 = 1,
+		v1 = 1
+	})
 end
 
 local function BuildWorldTiles(ctx)
@@ -1044,10 +1204,13 @@ local function BuildWorldTiles(ctx)
 	local ML = GetMinimapLayer()
 	if ctx.artKind == "painted" then
 		AddPaintedWorldTiles(out, ctx.entry)
+	elseif ctx.artKind == "detail" then
+		AddDetailWorldTile(out, ctx)
 	elseif ML ~= nil then
 		AddTerrainWorldTiles(out, ctx, ML)
 	end
 	if ctx.interiorPlace ~= nil and ML ~= nil then AddInteriorWorldTiles(out, ctx, ML) end
+	if ctx.interiorAllowed and ML ~= nil then AddZoneInteriorTiles(out, ctx, ML) end
 	world.rects = out
 	world.count = #out
 	for i = 1, #out do
@@ -1080,6 +1243,8 @@ local function EnsureWorldArrow()
 		worldArrow.tex = worldArrow:CreateTexture(nil, "OVERLAY")
 		worldArrow.tex:SetAllPoints(worldArrow)
 		worldArrow.tex:SetTexture("Interface\\AddOns\\WildMaps\\shared\\InstanceMap\\player_pointer")
+		if worldArrow.tex.SetTexCoord ~= nil then worldArrow.tex:SetTexCoord(16 / 64, 48 / 64, 39 / 64, 1) end
+		if worldArrow.tex.SetVertexColor ~= nil then worldArrow.tex:SetVertexColor(1, 0.86, 0.35) end
 		worldArrow:Hide()
 	end
 	return worldArrow
@@ -1107,7 +1272,7 @@ local function UpdateWorldArrow(aw, ah)
 	end
 	if facing ~= nil and (world.arrowFacing == nil or math.abs(facing - world.arrowFacing) > 0.005) then
 		world.arrowFacing = facing
-		if arrow.tex ~= nil and arrow.tex.SetRotation ~= nil then arrow.tex:SetRotation(facing) end
+		if arrow.tex ~= nil and arrow.tex.SetRotation ~= nil then arrow.tex:SetRotation(facing + math.pi) end
 	end
 	if not arrow:IsShown() then arrow:Show() end
 end
@@ -1198,7 +1363,10 @@ RefreshWorld = function()
 	}, "|")
 	local previousInterior = world.interiorKey
 	local changed = not world.active or world.key ~= stateKey
+	local sameMap = world.mapID == ctx.mapID
+	local prevPx, prevPy = world.px, world.py
 	world.px, world.py = ctx.px, ctx.py
+	if ctx.px == nil and sameMap then world.px, world.py = prevPx, prevPy end
 	if changed then
 		world.key = stateKey
 		world.interiorKey = ctx.interiorKey
