@@ -32,6 +32,7 @@ local world = {
 	needFit = nil,
 	rects = {},
 	textures = {},
+	maskSlots = {},
 	arrowX = nil,
 	arrowY = nil,
 	arrowFacing = nil,
@@ -1055,6 +1056,20 @@ local function AddTerrainWorldTiles(out, ctx, ML)
 	local function ToCanvas(u, v)
 		return (u - left) / (right - left), (v - top) / (bottom - top)
 	end
+	local zoneMask = nil
+	local ZD = WildMaps.ZoneDetail
+	if type(ZD) == "table" and type(ZD.GetZoneShape) == "function" then
+		local ok, file, zx, zy, zw, zh = pcall(ZD.GetZoneShape, ctx.mapID, ctx.spaceID)
+		if ok and type(file) == "string" and ValidNumber(zx) and ValidNumber(zy) and ValidNumber(zw) and ValidNumber(zh) and zw > 0 and zh > 0 then
+			local ax, ay = ToCanvas(zx, zy)
+			local bx, by = ToCanvas(zx + zw, zy + zh)
+			if bx > ax and by > ay then
+				zoneMask = { file = file, wrap = "CLAMPTOBLACKADDITIVE", u0 = ax, v0 = ay, u1 = bx, v1 = by }
+			end
+		end
+	end
+	local lod = type(ML.GetLOD) == "function" and ML.GetLOD(source.instance) or nil
+	if type(lod) ~= "table" or type(lod.masks) ~= "table" or type(lod.group) ~= "number" or lod.group <= 0 or type(ML.lodPath) ~= "string" then lod = nil end
 	for tileX = x0, x1 do
 		for tileY = y0, y1 do
 			local fileID = tiles[tileX * 64 + tileY]
@@ -1065,6 +1080,24 @@ local function AddTerrainWorldTiles(out, ctx, ML)
 				if u1 ~= nil and u2 ~= nil then
 					local ax, ay = ToCanvas(math.min(u1, u2), math.min(v1, v2))
 					local bx, by = ToCanvas(math.max(u1, u2), math.max(v1, v2))
+					local waterMask = nil
+					if lod ~= nil then
+						local col, row = math.floor(tileX / lod.group), math.floor(tileY / lod.group)
+						local name = lod.masks[col * 64 + row]
+						if type(name) == "string" then
+							local size = lod.group * tile
+							local mnx, mwy = (32 - row * lod.group) * tile, (32 - col * lod.group) * tile
+							local mu1, mv1 = ML.ToWorld(transform, mnx, mwy)
+							local mu2, mv2 = ML.ToWorld(transform, mnx - size, mwy - size)
+							if mu1 ~= nil and mu2 ~= nil then
+								local mx0, my0 = ToCanvas(math.min(mu1, mu2), math.min(mv1, mv2))
+								local mx1, my1 = ToCanvas(math.max(mu1, mu2), math.max(mv1, mv2))
+								if mx1 > mx0 and my1 > my0 then
+									waterMask = { file = ML.lodPath .. name, wrap = "CLAMP", u0 = mx0, v0 = my0, u1 = mx1, v1 = my1 }
+								end
+							end
+						end
+					end
 					tinsert(out, {
 						fileID = fileID,
 						x0 = ax,
@@ -1074,7 +1107,8 @@ local function AddTerrainWorldTiles(out, ctx, ML)
 						u0 = 0,
 						v0 = 0,
 						u1 = 1,
-						v1 = 1
+						v1 = 1,
+						masks = { zoneMask, waterMask }
 					})
 				end
 			end
@@ -1208,6 +1242,41 @@ local function WorldTerrainWanted(mapID)
 	return true
 end
 
+local function SyncWorldMasks(tex, index, defs)
+	local slots = world.maskSlots[index]
+	if slots == nil then
+		slots = {}
+		world.maskSlots[index] = slots
+	end
+	for s = 1, 2 do
+		local def = defs ~= nil and defs[s] or nil
+		local slot = slots[s]
+		if def == nil then
+			if slot ~= nil then
+				slot.def = nil
+				if slot.attached then
+					slot.attached = false
+					if tex.RemoveMaskTexture ~= nil then tex:RemoveMaskTexture(slot.tex) end
+				end
+			end
+		else
+			if slot == nil then
+				slot = { tex = worldFrame:CreateMaskTexture(), attached = false }
+				slots[s] = slot
+			end
+			slot.def = def
+			if slot.file ~= def.file or slot.wrap ~= def.wrap then
+				slot.file, slot.wrap = def.file, def.wrap
+				slot.tex:SetTexture(def.file, def.wrap, def.wrap)
+			end
+			if not slot.attached and tex.AddMaskTexture ~= nil then
+				slot.attached = true
+				tex:AddMaskTexture(slot.tex)
+			end
+		end
+	end
+end
+
 local function BuildWorldTiles(ctx)
 	local out = {}
 	local ML = GetMinimapLayer()
@@ -1237,6 +1306,7 @@ local function BuildWorldTiles(ctx)
 			tex:SetTexture(tile.fileID, "CLAMP", "CLAMP", "LINEAR")
 			tex:SetTexCoord(tile.u0 or 0, tile.u1 or 1, tile.v0 or 0, tile.v1 or 1)
 		end
+		SyncWorldMasks(tex, i, tile.masks)
 		tex:Show()
 	end
 	for i = #out + 1, #world.textures do
@@ -1296,6 +1366,19 @@ LayoutWorldArt = function(aw, ah)
 			tex:ClearAllPoints()
 			tex:SetPoint("TOPLEFT", worldFrame, "TOPLEFT", tile.x0 * aw, -tile.y0 * ah)
 			tex:SetSize(math.max(1, (tile.x1 - tile.x0) * aw), math.max(1, (tile.y1 - tile.y0) * ah))
+		end
+		local slots = world.maskSlots[i]
+		if slots ~= nil then
+			for s = 1, 2 do
+				local slot = slots[s]
+				local def = slot ~= nil and slot.def or nil
+				if def ~= nil then
+					local mask = slot.tex
+					mask:ClearAllPoints()
+					mask:SetPoint("TOPLEFT", worldFrame, "TOPLEFT", def.u0 * aw, -def.v0 * ah)
+					mask:SetSize(math.max(1, (def.u1 - def.u0) * aw), math.max(1, (def.v1 - def.v0) * ah))
+				end
+			end
 		end
 	end
 	UpdateWorldArrow(aw, ah)
