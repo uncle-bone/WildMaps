@@ -25,6 +25,14 @@ local guildCheckboxes = {}
 local optionCheckboxes = {}
 local styleControls = {}
 local Appearance = {}
+local ShareUI = {
+	choices = {
+		{["value"] = "OFF", ["label"] = "LID_SHAREMODE_OFF"},
+		{["value"] = "SAFE", ["label"] = "LID_SHAREMODE_SAFE"},
+		{["value"] = "ALWAYS", ["label"] = "LID_SHAREMODE_ALWAYS"},
+	},
+	dropdowns = {},
+}
 local Preset = {}
 Preset.LIST = {
 	{
@@ -333,6 +341,7 @@ function Preset.Apply(entry, overrides)
 	MAUTTAB = MAUTTAB or {}
 	if MAUTTAB["PRESETSHOWN"] == false then Preset.MarkWhatsNewSeen() end
 	WildMaps:SV(MAUTTAB, "PRESETSHOWN", true)
+	WildMaps:SV(MAUTTAB, "SHAREPROMPTSHOWN", true)
 	WildMaps:SV(MAUTTAB, "MAPPRESET", entry.key)
 	local useOneMap
 	if overrides ~= nil and overrides.oneMap ~= nil then
@@ -399,6 +408,12 @@ function Preset.Apply(entry, overrides)
 		end
 	end
 
+	if overrides ~= nil then
+		if overrides.shareGuild ~= nil and WildMaps.SetPositionShareMode ~= nil then WildMaps:SetPositionShareMode("GUILD", overrides.shareGuild) end
+		if overrides.shareFriend ~= nil and WildMaps.SetPositionShareMode ~= nil then WildMaps:SetPositionShareMode("FRIEND", overrides.shareFriend) end
+		if overrides.shareCommunity ~= nil and WildMaps.SetPositionShareMode ~= nil then WildMaps:SetPositionShareMode("COMMUNITY", overrides.shareCommunity) end
+	end
+
 	if WildMaps.RefreshMapEditElements ~= nil then WildMaps:RefreshMapEditElements() end
 	if WildMaps.RefreshCoords ~= nil then WildMaps:RefreshCoords() end
 	if WildMaps.RefreshPins ~= nil then WildMaps:RefreshPins() end
@@ -424,10 +439,14 @@ function Preset.CreateWizard()
 		["simple"] = false,
 		["mapStyle"] = "MIXED",
 		["presetKey"] = "ONEMAP",
+		["shareGuild"] = "OFF",
+		["shareFriend"] = "OFF",
+		["shareCommunity"] = "OFF",
 	}
 	local simpleAvail = WildMaps.IsSimpleMapFrameAvailable and WildMaps:IsSimpleMapFrameAvailable()
 	local modeGroup, frameGroup, styleGroup, presetGroup
 	local editPreviewTitle, editPreviewDesc
+	local shareRows, shareNoteTitle, shareNoteDesc
 
 	local function CommitWizard()
 		local entry = Preset.FindByKey(state.presetKey)
@@ -435,6 +454,9 @@ function Preset.CreateWizard()
 			["oneMap"] = state.oneMap == true,
 			["simple"] = simpleAvail and (state.simple == true) or nil,
 			["mapStyle"] = not simpleAvail and state.mapStyle or nil,
+			["shareGuild"] = state.shareGuild,
+			["shareFriend"] = state.shareFriend,
+			["shareCommunity"] = state.shareCommunity,
 		}
 		Preset.Apply(entry, overrides)
 	end
@@ -620,6 +642,98 @@ function Preset.CreateWizard()
 					if editPreviewDesc then editPreviewDesc:SetText(WildMaps:Trans("LID_WIZARDEDITMODEDESC")) end
 				end,
 			},
+			{
+				["title"] = "LID_WIZARDSTEP3TITLE",
+				["subtitle"] = "LID_WIZARDSTEP3DESC",
+				["build"] = function(panel, wiz)
+					shareRows = {}
+					local card = CreateFrame("Frame", nil, panel)
+					card:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, 0)
+					card:SetPoint("TOPRIGHT", panel, "TOPRIGHT", 0, 0)
+					local cardBg = card:CreateTexture(nil, "BACKGROUND")
+					cardBg:SetAllPoints(card)
+					WildMaps.UI:SetSolidColor(cardBg, 0.08, 0.09, 0.12, 0.85)
+					local cardLine = card:CreateTexture(nil, "BORDER")
+					cardLine:SetPoint("TOPLEFT", card, "TOPLEFT", 0, 0)
+					cardLine:SetPoint("TOPRIGHT", card, "TOPRIGHT", 0, 0)
+					cardLine:SetHeight(1)
+					WildMaps.UI:SetSolidColor(cardLine, 1, 0.82, 0, 0.45)
+
+					local defs = {
+						{key = "shareGuild", label = "LID_GUILDMEMBERSHARE", desc = "LID_GUILDMEMBERSHAREDESC"},
+					}
+					if WildMaps.RefreshFriendMembers ~= nil then
+						tinsert(defs, {key = "shareFriend", label = "LID_FRIENDMEMBERSHARE", desc = "LID_FRIENDMEMBERSHAREDESC"})
+					end
+					if WildMaps.RefreshCommunityMembers ~= nil then
+						tinsert(defs, {key = "shareCommunity", label = "LID_COMMUNITYMEMBERSHARE", desc = "LID_COMMUNITYMEMBERSHAREDESC"})
+					end
+
+					local rowH = 44
+					card:SetHeight(16 + #defs * rowH)
+					for idx, def in ipairs(defs) do
+						local row = CreateFrame("Frame", nil, card)
+						row:SetPoint("TOPLEFT", card, "TOPLEFT", 14, -8 - (idx - 1) * rowH)
+						row:SetPoint("TOPRIGHT", card, "TOPRIGHT", -14, -8 - (idx - 1) * rowH)
+						row:SetHeight(rowH - 4)
+						local dd = WildMaps.UI:CreateStandaloneDropdown(wiz.win, row, {
+							["name"] = "WildMapsWizardShare" .. idx,
+							["width"] = 210,
+							["height"] = 26,
+							["value"] = state[def.key],
+							["choices"] = ShareUI.choices,
+							["tooltipTitle"] = def.label,
+							["tooltip"] = def.desc,
+							["func"] = function(val) state[def.key] = val end,
+						})
+						dd:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+						local lbl = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+						lbl:SetPoint("LEFT", row, "LEFT", 0, 0)
+						lbl:SetPoint("RIGHT", dd, "LEFT", -12, 0)
+						lbl:SetJustifyH("LEFT")
+						lbl:SetWordWrap(true)
+						lbl:SetText(WildMaps:Trans(def.label))
+						tinsert(wiz.groups, dd)
+						tinsert(shareRows, {key = def.key, label = def.label, lbl = lbl, dd = dd})
+					end
+
+					local info = CreateFrame("Frame", nil, panel)
+					info:SetPoint("TOPLEFT", card, "BOTTOMLEFT", 0, -14)
+					info:SetPoint("TOPRIGHT", card, "BOTTOMRIGHT", 0, -14)
+					info:SetHeight(112)
+					local infoBg = info:CreateTexture(nil, "BACKGROUND")
+					infoBg:SetAllPoints(info)
+					WildMaps.UI:SetSolidColor(infoBg, 0.08, 0.09, 0.12, 0.72)
+					local infoLine = info:CreateTexture(nil, "BORDER")
+					infoLine:SetPoint("TOPLEFT", info, "TOPLEFT", 0, 0)
+					infoLine:SetPoint("TOPRIGHT", info, "TOPRIGHT", 0, 0)
+					infoLine:SetHeight(1)
+					WildMaps.UI:SetSolidColor(infoLine, 1, 0.82, 0, 0.35)
+
+					shareNoteTitle = info:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+					shareNoteTitle:SetPoint("TOPLEFT", info, "TOPLEFT", 14, -12)
+					shareNoteTitle:SetPoint("TOPRIGHT", info, "TOPRIGHT", -14, -12)
+					shareNoteTitle:SetJustifyH("LEFT")
+					shareNoteTitle:SetTextColor(1, 0.85, 0.25)
+
+					shareNoteDesc = info:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+					shareNoteDesc:SetPoint("TOPLEFT", shareNoteTitle, "BOTTOMLEFT", 0, -6)
+					shareNoteDesc:SetPoint("BOTTOMRIGHT", info, "BOTTOMRIGHT", -14, 10)
+					shareNoteDesc:SetJustifyH("LEFT")
+					shareNoteDesc:SetJustifyV("TOP")
+					shareNoteDesc:SetWordWrap(true)
+				end,
+				["onShow"] = function()
+					for _, entry in ipairs(shareRows or {}) do
+						entry.lbl:SetText(WildMaps:Trans(entry.label))
+						entry.dd:SetValue(state[entry.key] or "OFF")
+						if entry.dd.ApplyTheme then entry.dd:ApplyTheme() end
+					end
+
+					if shareNoteTitle then shareNoteTitle:SetText(WildMaps:Trans("LID_WIZARDSHARENOTETITLE")) end
+					if shareNoteDesc then shareNoteDesc:SetText(WildMaps:Trans("LID_WIZARDSHARENOTEDESC")) end
+				end,
+			},
 		},
 		["onFinish"] = function() CommitWizard() end,
 		["extraFinish"] = {
@@ -630,6 +744,7 @@ function Preset.CreateWizard()
 			if not finished and MAUTTAB ~= nil and MAUTTAB["PRESETSHOWN"] == false then
 				Preset.MarkWhatsNewSeen()
 				WildMaps:SV(MAUTTAB, "PRESETSHOWN", true)
+				WildMaps:SV(MAUTTAB, "SHAREPROMPTSHOWN", true)
 			end
 		end,
 	})
@@ -647,7 +762,345 @@ function Preset.Show(confirm)
 	Preset.state.simple = WildMaps:GetConfig("WORLDMAPSIMPLE", false) == true
 	Preset.state.mapStyle = WildMaps:GetMapStyleOption("MAPSTYLE")
 	Preset.state.presetKey = WildMaps:GetConfig("MAPPRESET", Preset.state.oneMap and "ONEMAP" or "RETAIL")
+	Preset.state.shareGuild = WildMaps.GetPositionShareMode ~= nil and WildMaps:GetPositionShareMode("GUILD") or "OFF"
+	Preset.state.shareFriend = WildMaps.GetPositionShareMode ~= nil and WildMaps:GetPositionShareMode("FRIEND") or "OFF"
+	Preset.state.shareCommunity = WildMaps.GetPositionShareMode ~= nil and WildMaps:GetPositionShareMode("COMMUNITY") or "OFF"
 	wiz:Open(1)
+end
+
+function ShareUI.CreateWorldMapPopup()
+	if ShareUI.popup ~= nil then return ShareUI.popup end
+	local defs = {
+		{channel = "GUILD", label = "LID_GUILDMEMBERSHARE", desc = "LID_GUILDMEMBERSHAREDESC"},
+	}
+	if WildMaps.RefreshFriendMembers ~= nil then
+		tinsert(defs, {channel = "FRIEND", label = "LID_FRIENDMEMBERSHARE", desc = "LID_FRIENDMEMBERSHAREDESC"})
+	end
+	if WildMaps.RefreshCommunityMembers ~= nil then
+		tinsert(defs, {channel = "COMMUNITY", label = "LID_COMMUNITYMEMBERSHARE", desc = "LID_COMMUNITYMEMBERSHAREDESC"})
+	end
+
+	local rowH = 42
+	local width = 490
+	local height = 150 + #defs * rowH
+	local popup = CreateFrame("Frame", "WildMapsSharePrompt", UIParent)
+	popup:SetSize(width, height)
+	popup:SetFrameStrata("FULLSCREEN_DIALOG")
+	popup:SetToplevel(true)
+	popup:EnableMouse(true)
+	popup:SetClampedToScreen(true)
+	popup:Hide()
+
+	local UI = WildMaps.UI
+	local bg = popup:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints(popup)
+	local roundBorder = UI:CreateRoundShape(popup, "BACKGROUND", -8, UI.RADIUS.window, popup, 0)
+	local roundBg = UI:CreateRoundShape(popup, "BACKGROUND", -7, UI.RADIUS.window - 1, popup, 1)
+	local edges = {}
+	local function MakeEdge(p1, p2, w, h)
+		local t = popup:CreateTexture(nil, "BORDER")
+		t:SetPoint(p1, popup, p1, 0, 0)
+		t:SetPoint(p2, popup, p2, 0, 0)
+		if w then t:SetWidth(w) end
+		if h then t:SetHeight(h) end
+		tinsert(edges, t)
+	end
+
+	MakeEdge("TOPLEFT", "TOPRIGHT", nil, 1)
+	MakeEdge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1)
+	MakeEdge("TOPLEFT", "BOTTOMLEFT", 1, nil)
+	MakeEdge("TOPRIGHT", "BOTTOMRIGHT", 1, nil)
+
+	local header = popup:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+	header:SetPoint("TOPLEFT", popup, "TOPLEFT", 16, -14)
+	header:SetPoint("TOPRIGHT", popup, "TOPRIGHT", -40, -14)
+	header:SetJustifyH("LEFT")
+
+	local closeBtn = CreateFrame("Button", nil, popup)
+	closeBtn:SetSize(22, 22)
+	closeBtn:SetPoint("TOPRIGHT", popup, "TOPRIGHT", -10, -10)
+	local closeTex = closeBtn:CreateTexture(nil, "OVERLAY")
+	closeTex:SetTexture(UI.MEDIA .. "close")
+	closeTex:SetSize(12, 12)
+	closeTex:SetPoint("CENTER")
+	closeBtn:HookScript("OnEnter", function() closeTex:SetVertexColor(1, 1, 1, 1) end)
+	closeBtn:HookScript("OnLeave", function()
+		local p = UI:GetPalette(popup.design or (WildMaps.GetDesign ~= nil and WildMaps:GetDesign() or "forever"))
+		closeTex:SetVertexColor(p.muted[1], p.muted[2], p.muted[3], 1)
+	end)
+	closeBtn:SetScript("OnClick", function()
+		popup:Hide()
+	end)
+
+	local desc = popup:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	desc:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -6)
+	desc:SetPoint("TOPRIGHT", popup, "TOPRIGHT", -16, -38)
+	desc:SetJustifyH("LEFT")
+	desc:SetWordWrap(true)
+
+	local sep = popup:CreateTexture(nil, "ARTWORK")
+	sep:SetPoint("TOPLEFT", popup, "TOPLEFT", 14, -74)
+	sep:SetPoint("TOPRIGHT", popup, "TOPRIGHT", -14, -74)
+	sep:SetHeight(1)
+
+	local pending = {}
+	local rows = {}
+	for idx, def in ipairs(defs) do
+		local row = CreateFrame("Frame", nil, popup)
+		row:SetPoint("TOPLEFT", popup, "TOPLEFT", 16, -84 - (idx - 1) * rowH)
+		row:SetPoint("TOPRIGHT", popup, "TOPRIGHT", -16, -84 - (idx - 1) * rowH)
+		row:SetHeight(rowH - 4)
+		local dd = UI:CreateStandaloneDropdown(popup, row, {
+			["name"] = "WildMapsSharePromptDD" .. idx,
+			["width"] = 215,
+			["height"] = 26,
+			["value"] = "OFF",
+			["choices"] = ShareUI.choices,
+			["tooltipTitle"] = def.label,
+			["tooltip"] = def.desc,
+			["func"] = function(val) pending[def.channel] = val end,
+		})
+		dd:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+		local lbl = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		lbl:SetPoint("LEFT", row, "LEFT", 0, 0)
+		lbl:SetPoint("RIGHT", dd, "LEFT", -10, 0)
+		lbl:SetJustifyH("LEFT")
+		lbl:SetWordWrap(true)
+		tinsert(rows, {channel = def.channel, label = def.label, lbl = lbl, dd = dd})
+	end
+
+	local saveBtn = CreateFrame("Button", "WildMapsSharePromptSave", popup)
+	saveBtn:SetSize(96, 26)
+	saveBtn:SetPoint("BOTTOMRIGHT", popup, "BOTTOMRIGHT", -16, 12)
+	local saveBorder = UI:CreateRoundShape(saveBtn, "BACKGROUND", -8, UI.RADIUS.control, saveBtn, 0)
+	local saveBg = UI:CreateRoundShape(saveBtn, "BACKGROUND", -7, UI.RADIUS.control - 1, saveBtn, 1)
+	local saveLabel = saveBtn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	saveLabel:SetPoint("CENTER", saveBtn, "CENTER", 0, 0)
+	local saveHovered = false
+	local function PaintSaveButton(p)
+		p = p or UI:GetPalette(popup.design or (WildMaps.GetDesign ~= nil and WildMaps:GetDesign() or "forever"))
+		saveBorder:SetShown(true)
+		saveBg:SetShown(true)
+		if p.native == true then
+			saveBorder:Paint(saveHovered and p.accent or p.pillBorder)
+			saveBg:Paint(saveHovered and p.cardSelected or p.pillBg)
+			saveLabel:SetTextColor(1, 0.9, 0.55)
+		else
+			saveBorder:Paint(p.accent)
+			saveBg:Paint(saveHovered and p.accent or (p.accentDark or p.selected))
+			saveLabel:SetTextColor(1, 1, 1)
+		end
+	end
+
+	saveBtn:HookScript("OnEnter", function()
+		saveHovered = true
+		PaintSaveButton()
+	end)
+	saveBtn:HookScript("OnLeave", function()
+		saveHovered = false
+		PaintSaveButton()
+	end)
+	saveBtn:SetScript("OnClick", function()
+		MAUTTAB = MAUTTAB or {}
+		for _, entry in ipairs(rows) do
+			if pending[entry.channel] ~= nil and WildMaps.SetPositionShareMode ~= nil then
+				WildMaps:SetPositionShareMode(entry.channel, pending[entry.channel])
+			end
+		end
+
+		WildMaps:SV(MAUTTAB, "SHAREPROMPTSHOWN", true)
+		popup:Hide()
+	end)
+
+	local allOffBtn = CreateFrame("Button", "WildMapsSharePromptAllOff", popup)
+	allOffBtn:SetSize(112, 26)
+	allOffBtn:SetPoint("RIGHT", saveBtn, "LEFT", -8, 0)
+	local allOffBorder = UI:CreateRoundShape(allOffBtn, "BACKGROUND", -8, UI.RADIUS.control, allOffBtn, 0)
+	local allOffBg = UI:CreateRoundShape(allOffBtn, "BACKGROUND", -7, UI.RADIUS.control - 1, allOffBtn, 1)
+	local allOffLabel = allOffBtn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	allOffLabel:SetPoint("CENTER", allOffBtn, "CENTER", 0, 0)
+	local allOffHovered = false
+	local function PaintAllOffButton(p)
+		p = p or UI:GetPalette(popup.design or (WildMaps.GetDesign ~= nil and WildMaps:GetDesign() or "forever"))
+		allOffBorder:SetShown(true)
+		allOffBg:SetShown(true)
+		if p.native == true then
+			allOffBorder:Paint(allOffHovered and p.accent or p.cardBorder)
+			allOffBg:Paint(allOffHovered and p.cardHead or p.cardBg)
+			allOffLabel:SetTextColor(unpack(allOffHovered and {1, 0.9, 0.55} or p.text))
+		else
+			allOffBorder:Paint(allOffHovered and p.accent or (p.cardBorder or p.windowBorder))
+			allOffBg:Paint(allOffHovered and (p.hover or p.selected) or (p.control or p.cardBg))
+			allOffLabel:SetTextColor(unpack(allOffHovered and {1, 1, 1} or p.text))
+		end
+	end
+
+	allOffBtn:HookScript("OnEnter", function()
+		allOffHovered = true
+		PaintAllOffButton()
+	end)
+	allOffBtn:HookScript("OnLeave", function()
+		allOffHovered = false
+		PaintAllOffButton()
+	end)
+	allOffBtn:SetScript("OnClick", function()
+		MAUTTAB = MAUTTAB or {}
+		for _, entry in ipairs(rows) do
+			pending[entry.channel] = "OFF"
+			entry.dd:SetValue("OFF")
+			if WildMaps.SetPositionShareMode ~= nil then WildMaps:SetPositionShareMode(entry.channel, "OFF") end
+		end
+
+		WildMaps:SV(MAUTTAB, "SHAREPROMPTSHOWN", true)
+		popup:Hide()
+	end)
+
+	local settingsHint = popup:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	settingsHint:SetPoint("LEFT", popup, "BOTTOMLEFT", 16, 24)
+	settingsHint:SetPoint("RIGHT", allOffBtn, "LEFT", -10, 0)
+	settingsHint:SetJustifyH("LEFT")
+	settingsHint:SetWordWrap(true)
+
+	function popup:ApplyTheme()
+		local design = WildMaps.GetDesign ~= nil and WildMaps:GetDesign() or "forever"
+		popup.design = design
+		local p = UI:GetPalette(design)
+		local modern = p.native ~= true
+		bg:SetShown(not modern)
+		roundBorder:SetShown(modern)
+		roundBg:SetShown(modern)
+		for _, e in ipairs(edges) do
+			e:SetShown(not modern)
+			if not modern then UI:SetSolidColor(e, unpack(p.windowBorder)) end
+		end
+
+		if modern then
+			roundBorder:Paint(p.windowBorder)
+			roundBg:Paint(p.windowBg)
+		else
+			UI:SetSolidColor(bg, unpack(p.windowBg))
+		end
+
+		UI:SetSolidColor(sep, unpack(p.sectionLine or p.windowBorder))
+		header:SetTextColor(unpack(p.title or {1, 0.82, 0}))
+		desc:SetTextColor(unpack(p.text or {0.92, 0.92, 0.92}))
+		settingsHint:SetTextColor(unpack(p.muted or {0.65, 0.65, 0.65}))
+		closeTex:SetVertexColor(p.muted[1], p.muted[2], p.muted[3], 1)
+		PaintSaveButton(p)
+		PaintAllOffButton(p)
+		for _, entry in ipairs(rows) do
+			entry.lbl:SetTextColor(unpack(p.labelText or {1, 0.82, 0}))
+			if entry.dd.ApplyTheme then entry.dd:ApplyTheme() end
+		end
+	end
+
+	function popup:RefreshContent()
+		header:SetText(format("|T%d:16:16:0:0|t %s", ICON, WildMaps:Trans("LID_SHAREPROMPTTITLE")))
+		desc:SetText(WildMaps:Trans("LID_SHAREPROMPTDESC"))
+		settingsHint:SetText(WildMaps:Trans("LID_SHAREPROMPTHINT"))
+		saveLabel:SetText(WildMaps:Trans("LID_SAVE"))
+		allOffLabel:SetText(WildMaps:Trans("LID_SHAREPROMPTALLOFF"))
+		saveBtn:SetWidth(math.max(90, math.ceil((saveLabel:GetStringWidth() or 60) + 28)))
+		allOffBtn:SetWidth(math.max(106, math.ceil((allOffLabel:GetStringWidth() or 80) + 26)))
+		for _, entry in ipairs(rows) do
+			local cur = WildMaps.GetPositionShareMode ~= nil and WildMaps:GetPositionShareMode(entry.channel) or "OFF"
+			pending[entry.channel] = cur
+			entry.lbl:SetText(WildMaps:Trans(entry.label))
+			entry.dd:SetValue(cur)
+		end
+
+		self:ApplyTheme()
+	end
+
+	ShareUI.popup = popup
+
+	return popup
+end
+
+function ShareUI.MaybeShowWorldMapPopup()
+	if type(MAUTTAB) ~= "table" or MAUTTAB["PRESETSHOWN"] ~= true or MAUTTAB["SHAREPROMPTSHOWN"] == true then return end
+	if Preset.wizard ~= nil and Preset.wizard.win ~= nil and Preset.wizard.win:IsShown() then return end
+	if InCombatLockdown ~= nil and InCombatLockdown() then return end
+	if WorldMapFrame == nil or not WorldMapFrame:IsShown() then return end
+	local popup = ShareUI.CreateWorldMapPopup()
+	if popup:IsShown() then return end
+	popup:RefreshContent()
+	popup:SetFrameStrata("FULLSCREEN_DIALOG")
+	popup:SetFrameLevel(math.max(100, (WorldMapFrame:GetFrameLevel() or 0) + 50))
+	popup:ClearAllPoints()
+	popup:SetPoint("CENTER", WorldMapFrame, "CENTER", 0, 0)
+	popup:Show()
+	popup:Raise()
+end
+
+if WorldMapFrame ~= nil then
+	WorldMapFrame:HookScript("OnShow", function()
+		if type(MAUTTAB) ~= "table" or MAUTTAB["PRESETSHOWN"] ~= true or MAUTTAB["SHAREPROMPTSHOWN"] == true then return end
+		C_Timer.After(0.15, ShareUI.MaybeShowWorldMapPopup)
+	end)
+	WorldMapFrame:HookScript("OnHide", function()
+		if ShareUI.popup ~= nil and ShareUI.popup:IsShown() then ShareUI.popup:Hide() end
+	end)
+end
+
+function WildMaps:OnPositionShareChanged(channel, mode)
+	local dd = ShareUI.dropdowns[channel]
+	if dd ~= nil and dd.SetValue ~= nil and dd.value ~= mode then dd:SetValue(mode) end
+end
+
+function WildMaps:RefreshGuildPasswordUI()
+	if maset == nil or ShareUI.gmPwdEdit == nil then return end
+	local pwd, usePwd, activeTag, isGM, guildKey = WildMaps:GetGuildPasswordState()
+	local hasActive = type(activeTag) == "string" and activeTag ~= ""
+	local showGM = guildKey ~= nil and isGM
+	local showMember = guildKey ~= nil and not isGM and hasActive
+	local showAny = showGM or showMember
+	local showUse = (showGM and pwd ~= "") or showMember
+
+	maset:SetElementShown(ShareUI.gmPwdEdit, showGM)
+	maset:SetElementShown(ShareUI.memberPwdEdit, showMember)
+	maset:SetElementShown(ShareUI.pwdActionRow, showAny)
+	maset:SetElementShown(ShareUI.usePwdCheck, showUse)
+
+	if showGM and ShareUI.gmPwdEdit.control ~= nil and not ShareUI.gmPwdEdit.control:HasFocus() then
+		ShareUI.gmPwdEdit:SetValue(pwd)
+	end
+
+	if showMember and ShareUI.memberPwdEdit.control ~= nil and not ShareUI.memberPwdEdit.control:HasFocus() then
+		ShareUI.memberPwdEdit:SetValue(pwd)
+	end
+
+	local matches = false
+	if pwd ~= "" and guildKey ~= nil then
+		if isGM or not hasActive then
+			matches = true
+		else
+			matches = WildMaps:ComputeGuildPasswordTag(guildKey, pwd) == activeTag
+		end
+	end
+
+	if ShareUI.pwdActionRow ~= nil and ShareUI.pwdActionRow.Label ~= nil then
+		if showGM then
+			if pwd ~= "" then
+				ShareUI.pwdActionRow.Label:SetText("|cff40ff60" .. WildMaps:Trans("LID_GUILDPASSWORDSTATUS_GMACTIVE") .. "|r")
+			else
+				ShareUI.pwdActionRow.Label:SetText("|cffaaaaaa" .. WildMaps:Trans("LID_GUILDPASSWORDSTATUS_GMOFF") .. "|r")
+			end
+		elseif showMember then
+			if pwd == "" then
+				ShareUI.pwdActionRow.Label:SetText("|cffaaaaaa" .. WildMaps:Trans("LID_GUILDPASSWORDSTATUS_OPTIONAL") .. "|r")
+			elseif matches then
+				ShareUI.pwdActionRow.Label:SetText("|cff40ff60" .. WildMaps:Trans("LID_GUILDPASSWORDSTATUS_MATCH") .. "|r")
+			else
+				ShareUI.pwdActionRow.Label:SetText("|cffff5555" .. WildMaps:Trans("LID_GUILDPASSWORDSTATUS_MISMATCH") .. "|r")
+			end
+		end
+	end
+
+	if ShareUI.usePwdCheck ~= nil then
+		ShareUI.usePwdCheck:SetChecked(usePwd and matches)
+		if ShareUI.usePwdCheck.SetEnabled ~= nil then ShareUI.usePwdCheck:SetEnabled(matches) end
+	end
 end
 
 function WildMaps:ShowPresetDialog(confirm)
@@ -656,21 +1109,50 @@ end
 
 WildMaps:RegisterSharedSettings({
 	keys = {"GUILDMEMBERPINS", "GUILDMEMBERLEVEL", "GUILDMEMBERNAME", "GUILDMEMBERSHARE", "GUILDMEMBERZONES"},
+	rawKeys = {"GUILDMEMBERSHAREMODE"},
 	getDB = function()
 		MAUTTAB = MAUTTAB or {}
 
 		return MAUTTAB
 	end,
 	get = function(key)
+		if key == "GUILDMEMBERSHAREMODE" then return WildMaps.GetPositionShareMode ~= nil and WildMaps:GetPositionShareMode("GUILD") or "OFF" end
 		local value = MAUTTAB[key]
 		if value == nil and GHTABPC then value = GHTABPC[key] end
-		if value == nil then value = key == "GUILDMEMBERPINS" or key == "GUILDMEMBERSHARE" or key == "GUILDMEMBERZONES" end
+		if value == nil then value = key == "GUILDMEMBERPINS" or key == "GUILDMEMBERZONES" end
 		MAUTTAB[key] = value
 
 		return value
 	end,
-	set = function(key, value) MAUTTAB[key] = value end,
+	set = function(key, value)
+		if key == "GUILDMEMBERSHAREMODE" then
+			local norm = WildMaps:NormalizePositionShareMode(value)
+			MAUTTAB["GUILDMEMBERSHAREMODE"] = norm
+			MAUTTAB["GUILDMEMBERSHARE"] = norm ~= "OFF"
+
+			return
+		end
+
+		MAUTTAB[key] = value
+		if key == "GUILDMEMBERSHARE" then
+			if value == false then
+				MAUTTAB["GUILDMEMBERSHAREMODE"] = "OFF"
+			elseif MAUTTAB["GUILDMEMBERSHAREMODE"] == nil or MAUTTAB["GUILDMEMBERSHAREMODE"] == "OFF" then
+				MAUTTAB["GUILDMEMBERSHAREMODE"] = "ALWAYS"
+			end
+		end
+	end,
 	onChange = function(key, value)
+		if key == "GUILDMEMBERSHAREMODE" or key == "GUILDMEMBERSHARE" then
+			if WildMaps.OnPositionShareChanged ~= nil and WildMaps.GetPositionShareMode ~= nil then
+				WildMaps:OnPositionShareChanged("GUILD", WildMaps:GetPositionShareMode("GUILD"))
+			end
+
+			if WildMaps.RefreshGuildMembers then WildMaps:RefreshGuildMembers() end
+
+			return
+		end
+
 		if guildCheckboxes[key] then
 			guildCheckboxes[key]:SetChecked(value)
 			maset:UpdateDependencies()
@@ -709,6 +1191,7 @@ function WildMaps:SyncDesignControl(value)
 	end
 
 	if maset ~= nil and maset.SetDesign ~= nil then maset:SetDesign(value) end
+	if ShareUI.popup ~= nil and ShareUI.popup.ApplyTheme ~= nil then ShareUI.popup:ApplyTheme() end
 end
 
 function WildMaps:OnSharedOptionChanged(key, value)
@@ -1163,8 +1646,18 @@ function WildMaps:InitSetting()
 	local isFirstUse = MAUTTAB["PRESETSHOWN"] == nil and MAUTTAB["MMBTN"] == nil and MAUTTAB["WINDOWWIDTH"] == nil
 	if isFirstUse then
 		MAUTTAB["PRESETSHOWN"] = false
-	elseif MAUTTAB["PRESETSHOWN"] == nil then
-		MAUTTAB["PRESETSHOWN"] = true
+		MAUTTAB["SHAREPROMPTSHOWN"] = false
+		MAUTTAB["GUILDMEMBERSHAREMODE"] = "OFF"
+		MAUTTAB["GUILDMEMBERSHARE"] = false
+		MAUTTAB["FRIENDMEMBERSHAREMODE"] = "OFF"
+		MAUTTAB["FRIENDMEMBERSHARE"] = false
+		MAUTTAB["COMMUNITYMEMBERSHAREMODE"] = "OFF"
+		MAUTTAB["COMMUNITYMEMBERSHARE"] = false
+	else
+		if MAUTTAB["PRESETSHOWN"] == nil then MAUTTAB["PRESETSHOWN"] = true end
+		if MAUTTAB["GUILDMEMBERSHAREMODE"] == nil then MAUTTAB["GUILDMEMBERSHAREMODE"] = (MAUTTAB["GUILDMEMBERSHARE"] == true) and "ALWAYS" or "OFF" end
+		if MAUTTAB["FRIENDMEMBERSHAREMODE"] == nil then MAUTTAB["FRIENDMEMBERSHAREMODE"] = (MAUTTAB["FRIENDMEMBERSHARE"] == true) and "ALWAYS" or "OFF" end
+		if MAUTTAB["COMMUNITYMEMBERSHAREMODE"] == nil then MAUTTAB["COMMUNITYMEMBERSHAREMODE"] = (MAUTTAB["COMMUNITYMEMBERSHARE"] == true) and "ALWAYS" or "OFF" end
 	end
 
 	if not isFirstUse and MAUTTAB["SEARCHWIDGET"] == nil then
@@ -1179,6 +1672,7 @@ function WildMaps:InitSetting()
 		["getDB"] = function() return MAUTTAB end,
 		["onChange"] = function()
 			if importBtn ~= nil then importBtn:SetText(WildMaps:Trans("LID_IMPORTEXPORT")) end
+			if WildMaps.RefreshGuildPasswordUI ~= nil then WildMaps:RefreshGuildPasswordUI() end
 		end,
 	})
 	maset = WildMaps:CreateUIWindow({
@@ -2408,23 +2902,112 @@ function WildMaps:InitSetting()
 		local guildPins = AddPinEnabled("GUILDMEMBERPINS", refreshGuild, "LID_GUILDMEMBERPINS", "2026-10-29")
 		AddTooltip(guildPins, "LID_GUILDMEMBERPINS", "LID_GUILDMEMBERPINSDESC")
 		AddPinSize("GUILDMEMBERPINS", refreshGuild, ADDED_1202)
-		for _, key in ipairs({"GUILDMEMBERLEVEL", "GUILDMEMBERNAME", "GUILDMEMBERSHARE", "GUILDMEMBERZONES"}) do
-			local default = key == "GUILDMEMBERSHARE" or key == "GUILDMEMBERZONES"
+		for _, key in ipairs({"GUILDMEMBERLEVEL", "GUILDMEMBERNAME", "GUILDMEMBERZONES"}) do
+			local default = key == "GUILDMEMBERZONES"
 			local control = AddCheckbox(key, default, function()
 				WildMaps:SetSharedSetting(key, WildMaps:GetConfig(key, default))
 				WildMaps:RefreshGuildMembers()
-			end, nil, key == "GUILDMEMBERZONES" and "2026-11-11" or (default and "2026-10-29" or "2026-11-06"))
+			end, nil, key == "GUILDMEMBERZONES" and "2026-11-11" or "2026-11-06")
 			guildCheckboxes[key] = control
-			if key ~= "GUILDMEMBERSHARE" then Requires(control, "GUILDMEMBERPINS_ENABLED") end
+			Requires(control, "GUILDMEMBERPINS_ENABLED")
 			AddTooltip(control, "LID_" .. key, "LID_" .. key .. "DESC")
 		end
+
+		local guildShare = maset:AddDropdown({
+			["label"] = "LID_GUILDMEMBERSHARE",
+			["search"] = "GUILDMEMBERSHARE GUILDMEMBERSHAREMODE PRIVACY PVP",
+			["added"] = "2026-12-31",
+			["value"] = WildMaps:GetPositionShareMode("GUILD"),
+			["choices"] = ShareUI.choices,
+			["tooltipTitle"] = "LID_GUILDMEMBERSHARE",
+			["tooltip"] = "LID_GUILDMEMBERSHAREDESC",
+			["func"] = function(value) WildMaps:SetPositionShareMode("GUILD", value) end,
+		})
+		ShareUI.dropdowns.GUILD = guildShare
+
+		ShareUI.gmPwdEdit = maset:AddEditbox({
+			["label"] = "LID_GUILDPASSWORDSETUP",
+			["search"] = "GUILDPASSWORD PASSWORD ENCRYPT PRIVACY",
+			["added"] = "2026-12-31",
+			["maxLetters"] = 32,
+			["placeholder"] = "LID_GUILDPASSWORDPLACEHOLDER",
+			["tooltip"] = "LID_GUILDPASSWORDSETUPDESC",
+			["value"] = select(1, WildMaps:GetGuildPasswordState()),
+		})
+		if ShareUI.gmPwdEdit.control ~= nil then
+			ShareUI.gmPwdEdit.control:HookScript("OnEnterPressed", function(sel)
+				WildMaps:SaveGuildPassword(sel:GetText(), true)
+			end)
+		end
+
+		ShareUI.memberPwdEdit = maset:AddEditbox({
+			["label"] = "LID_GUILDPASSWORDENTER",
+			["search"] = "GUILDPASSWORD PASSWORD ENCRYPT PRIVACY",
+			["added"] = "2026-12-31",
+			["maxLetters"] = 32,
+			["placeholder"] = "LID_GUILDPASSWORDENTERPLACEHOLDER",
+			["tooltip"] = "LID_GUILDPASSWORDENTERDESC",
+			["value"] = select(1, WildMaps:GetGuildPasswordState()),
+		})
+		if ShareUI.memberPwdEdit.control ~= nil then
+			ShareUI.memberPwdEdit.control:HookScript("OnEnterPressed", function(sel)
+				WildMaps:SaveGuildPassword(sel:GetText(), false)
+			end)
+		end
+
+		ShareUI.pwdActionRow = maset:AddActionRow({
+			["label"] = " ",
+			["search"] = "GUILDPASSWORD PASSWORD SAVE CLEAR",
+			["whatsNew"] = false,
+			["buttons"] = {
+				{
+					["label"] = "LID_GUILDPASSWORDSAVE",
+					["width"] = 130,
+					["func"] = function()
+						local isGM = WildMaps:IsPlayerGuildMaster()
+						local edit = isGM and ShareUI.gmPwdEdit or ShareUI.memberPwdEdit
+						local val = edit ~= nil and edit.control ~= nil and edit.control:GetText() or ""
+						if edit ~= nil and edit.control ~= nil then edit.control:ClearFocus() end
+						WildMaps:SaveGuildPassword(val, isGM)
+					end,
+				},
+				{
+					["label"] = "LID_GUILDPASSWORDCLEAR",
+					["width"] = 100,
+					["func"] = function()
+						local isGM = WildMaps:IsPlayerGuildMaster()
+						local edit = isGM and ShareUI.gmPwdEdit or ShareUI.memberPwdEdit
+						if edit ~= nil and edit.control ~= nil then edit.control:ClearFocus() end
+						WildMaps:SaveGuildPassword("", isGM)
+					end,
+				},
+			},
+		})
+
+		ShareUI.usePwdCheck = maset:AddCheckbox({
+			["label"] = "LID_GUILDPASSWORDUSE",
+			["search"] = "GUILDPASSWORDUSE PASSWORD ENCRYPT",
+			["added"] = "2026-12-31",
+			["checked"] = select(2, WildMaps:GetGuildPasswordState()),
+			["func"] = function(checked) WildMaps:SetUseGuildPassword(checked) end,
+		})
+		AddTooltip(ShareUI.usePwdCheck, "LID_GUILDPASSWORDUSE", "LID_GUILDPASSWORDUSEDESC")
 	end
 	if WildMaps.RefreshFriendMembers then
 		AddCategory("SOCIALFRIENDS", 2, "LID_FRIENDMEMBERS", "2026-11-18")
 		local refreshFriends = function() WildMaps:RefreshFriendMembers() end
 		AddTooltip(AddPinEnabled("FRIENDMEMBERPINS", refreshFriends, "LID_FRIENDMEMBERPINS", "2026-11-18"), "LID_FRIENDMEMBERPINS", "LID_FRIENDMEMBERPINSDESC")
 		AddPinSize("FRIENDMEMBERPINS", refreshFriends, ADDED_1202)
-		AddTooltip(AddCheckbox("FRIENDMEMBERSHARE", true, refreshFriends, nil, "2026-11-18"), "LID_FRIENDMEMBERSHARE", "LID_FRIENDMEMBERSHAREDESC")
+		ShareUI.dropdowns.FRIEND = maset:AddDropdown({
+			["label"] = "LID_FRIENDMEMBERSHARE",
+			["search"] = "FRIENDMEMBERSHARE FRIENDMEMBERSHAREMODE PRIVACY PVP",
+			["added"] = "2026-12-31",
+			["value"] = WildMaps:GetPositionShareMode("FRIEND"),
+			["choices"] = ShareUI.choices,
+			["tooltipTitle"] = "LID_FRIENDMEMBERSHARE",
+			["tooltip"] = "LID_FRIENDMEMBERSHAREDESC",
+			["func"] = function(value) WildMaps:SetPositionShareMode("FRIEND", value) end,
+		})
 	end
 	if WildMaps.RefreshCommunityMembers then
 		AddCategory("SOCIALCOMMUNITY", 2, "LID_COMMUNITYMEMBERS", "2026-12-07")
@@ -2432,7 +3015,16 @@ function WildMaps:InitSetting()
 		AddTooltip(AddPinEnabled("COMMUNITYMEMBERPINS", refreshCommunity, "LID_COMMUNITYMEMBERPINS", "2026-12-07"), "LID_COMMUNITYMEMBERPINS", "LID_COMMUNITYMEMBERPINSDESC")
 		AddPinSize("COMMUNITYMEMBERPINS", refreshCommunity, "2026-12-07")
 		AddTooltip(Requires(AddCheckbox("COMMUNITYMEMBERZONES", true, refreshCommunity, nil, "2026-12-07"), "COMMUNITYMEMBERPINS_ENABLED"), "LID_COMMUNITYMEMBERZONES", "LID_COMMUNITYMEMBERZONESDESC")
-		AddTooltip(AddCheckbox("COMMUNITYMEMBERSHARE", true, refreshCommunity, nil, "2026-12-07"), "LID_COMMUNITYMEMBERSHARE", "LID_COMMUNITYMEMBERSHAREDESC")
+		ShareUI.dropdowns.COMMUNITY = maset:AddDropdown({
+			["label"] = "LID_COMMUNITYMEMBERSHARE",
+			["search"] = "COMMUNITYMEMBERSHARE COMMUNITYMEMBERSHAREMODE PRIVACY PVP",
+			["added"] = "2026-12-31",
+			["value"] = WildMaps:GetPositionShareMode("COMMUNITY"),
+			["choices"] = ShareUI.choices,
+			["tooltipTitle"] = "LID_COMMUNITYMEMBERSHARE",
+			["tooltip"] = "LID_COMMUNITYMEMBERSHAREDESC",
+			["func"] = function(value) WildMaps:SetPositionShareMode("COMMUNITY", value) end,
+		})
 	end
 	if WildMaps.RefreshCustomMarkers then
 		AddCategory("SOCIALMARKERS", 2, "LID_CUSTOMMARKERS", "2026-11-13")
@@ -2580,9 +3172,16 @@ function WildMaps:InitSetting()
 	if WildMaps.RefreshCommChannel then AddTooltip(AddCheckbox("COMMCHANNEL", true, function() WildMaps:RefreshCommChannel() end, nil, "2026-10-28"), "LID_COMMCHANNEL", "LID_COMMCHANNELDESC") end
 
 	Appearance.Sync()
+	if WildMaps.RefreshGuildPasswordUI ~= nil then WildMaps:RefreshGuildPasswordUI() end
+	maset:HookScript("OnShow", function()
+		if WildMaps.RefreshGuildPasswordUI ~= nil then WildMaps:RefreshGuildPasswordUI() end
+	end)
 	maset:UpdateDependencies()
 	if maset.ApplyDesign ~= nil then maset:ApplyDesign() end
 	maset:ResumeLayout()
+	if WildMaps.RefreshGuildMembers ~= nil then WildMaps:RefreshGuildMembers() end
+	if WildMaps.RefreshFriendMembers ~= nil then WildMaps:RefreshFriendMembers() end
+	if WildMaps.RefreshCommunityMembers ~= nil then WildMaps:RefreshCommunityMembers() end
 	WildMaps:CreateMinimapButton({
 		["name"] = "WildMaps",
 		["icon"] = ICON,
@@ -2624,6 +3223,8 @@ end
 loader:RegisterEvent("ADDON_LOADED")
 loader:RegisterEvent("CVAR_UPDATE")
 loader:RegisterEvent("PLAYER_ENTERING_WORLD")
+loader:RegisterEvent("PLAYER_GUILD_UPDATE")
+loader:RegisterEvent("GUILD_ROSTER_UPDATE")
 loader:SetScript("OnEvent", function(_, event, name)
 	if event == "CVAR_UPDATE" then
 		local checkbox = type(name) == "string" and cvarCheckboxes[strlower(name)]
@@ -2631,6 +3232,8 @@ loader:SetScript("OnEvent", function(_, event, name)
 			checkbox:SetChecked(GetCVarValue(name) == "1")
 			maset:UpdateDependencies()
 		end
+	elseif event == "PLAYER_GUILD_UPDATE" or event == "GUILD_ROSTER_UPDATE" then
+		if WildMaps.RefreshGuildPasswordUI ~= nil then WildMaps:RefreshGuildPasswordUI() end
 	elseif event == "PLAYER_LOGIN" then
 		WildMaps:InitSetting()
 		WildMaps:RegisterCompendiumTabs()

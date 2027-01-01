@@ -35,12 +35,16 @@ function Community.IsZoneShown()
 	return Community.IsShown() and WildMaps:GetConfig("COMMUNITYMEMBERZONES", true) == true
 end
 
+function Community.IsSharingEnabled()
+	return WildMaps:IsPositionShareEnabled("COMMUNITY")
+end
+
 function Community.IsSharing()
-	return WildMaps:GetConfig("COMMUNITYMEMBERSHARE", true) == true
+	return WildMaps:CanSharePosition("COMMUNITY")
 end
 
 function Community.IsActive()
-	return Community.IsShown() or Community.IsSharing()
+	return Community.IsShown() or Community.IsSharingEnabled()
 end
 
 function Community.GetName(name)

@@ -40,10 +40,6 @@ function WildMaps:IsSimpleMapFrameByEllesmere()
 	return WildMaps:IsAddOnActive("EllesmereUI")
 end
 
-function WildMaps:IsSimpleMapFrameByLeatrix()
-	return WildMaps:IsAddOnActive("Leatrix_Maps") and type(LeaMapsDB) == "table" and LeaMapsDB["SimpleMapFrame"] == "On"
-end
-
 local function IsWanted()
 	return (WildMaps.IsModuleEnabled == nil or WildMaps:IsModuleEnabled("MAPWINDOW")) and WildMaps:IsSimpleMapFrameAvailable() and not WildMaps:IsAddOnActive("ClassicUIForever") and not WildMaps:IsWorldMapByDaylight() and type(MAUTTAB) == "table" and MAUTTAB["WORLDMAPSIMPLE"] == true
 end

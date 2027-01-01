@@ -6,6 +6,13 @@ function WildMaps:RegisterOwnCanvasFrame(obj)
 
 	return obj
 end
+
+function WildMaps:IsAddOnActive(name)
+	if C_AddOns and C_AddOns.IsAddOnLoaded then return C_AddOns.IsAddOnLoaded(name) == true end
+	if IsAddOnLoaded then return IsAddOnLoaded(name) == true end
+
+	return false
+end
 local instanceData = WildMaps.INSTANCEDATA or {["dungeonMaps"] = {}, ["raidMaps"] = {}, ["instanceToMap"] = {}, ["art"] = {}}
 local dungeonMaps = instanceData.dungeonMaps
 local raidMaps = instanceData.raidMaps

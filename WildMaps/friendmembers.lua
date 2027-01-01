@@ -33,12 +33,16 @@ function Friends.IsShown()
 	return WildMaps:GetPinScopeShown("FRIENDMEMBERPINS", true, false) or WildMaps:GetPinScopeShown("FRIENDMEMBERPINS", true, true)
 end
 
+function Friends.IsSharingEnabled()
+	return WildMaps:IsPositionShareEnabled("FRIEND")
+end
+
 function Friends.IsSharing()
-	return WildMaps:GetConfig("FRIENDMEMBERSHARE", true) == true
+	return WildMaps:CanSharePosition("FRIEND")
 end
 
 function Friends.IsActive()
-	return Friends.IsShown() or Friends.IsSharing()
+	return Friends.IsShown() or Friends.IsSharingEnabled()
 end
 
 function Friends.CanAccessTable(tbl)

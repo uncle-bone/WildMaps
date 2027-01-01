@@ -33,13 +33,6 @@ function WildMaps:HasRevealData()
 	return next(revealData) ~= nil
 end
 
-function WildMaps:IsAddOnActive(name)
-	if C_AddOns and C_AddOns.IsAddOnLoaded then return C_AddOns.IsAddOnLoaded(name) == true end
-	if IsAddOnLoaded then return IsAddOnLoaded(name) == true end
-
-	return false
-end
-
 function WildMaps:IsRevealedByLeatrix()
 	if not WildMaps:IsAddOnActive("Leatrix_Maps") then return false end
 
