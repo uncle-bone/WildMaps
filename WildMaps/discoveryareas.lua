@@ -605,7 +605,7 @@ local function UpdateHover()
 			hoveredArea = found
 			local tint = WildMaps:GetSelectedDiscoveryAreaTint()
 			local name = found.areaID ~= nil and C_Map.GetAreaInfo ~= nil and C_Map.GetAreaInfo(found.areaID) or nil
-			if type(name) ~= "string" or name == "" or WildMaps:IsSecret(name) then name = tostring(found.areaID) end
+			if WildMaps:IsSecret(name) or type(name) ~= "string" or name == "" then name = tostring(found.areaID) end
 			GameTooltip:SetOwner(overlayFrame, "ANCHOR_CURSOR_RIGHT")
 			GameTooltip:SetText(format("%d. %s", found.index, name), tint[5], tint[6], tint[7])
 			GameTooltip:AddLine(WildMaps:Trans("LID_DISCOVERYAREAHINT"), 0.85, 0.85, 0.85)

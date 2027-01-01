@@ -1892,7 +1892,7 @@ function Party.GetEntry(unit)
 	local name = info.name
 	if name == nil then
 		local raw = UnitName(unit)
-		if type(raw) == "string" and raw ~= "" and not WildMaps:IsSecret(raw) then name = raw end
+		if not WildMaps:IsSecret(raw) and type(raw) == "string" and raw ~= "" then name = raw end
 	end
 
 	return name or unit, color, known, info
