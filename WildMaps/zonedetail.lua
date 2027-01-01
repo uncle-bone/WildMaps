@@ -4242,6 +4242,32 @@ WildMaps.ZoneDetail = {
 	GetSpace = GetSpace,
 	GetHostRect = GetHostRect,
 	RawSpaceRect = RawSpaceRect,
+	GetZoneShape = function(mapID, space)
+		if mapID == nil then return nil end
+		local continentID = GetContinent(mapID)
+		if continentID == nil then return nil end
+		space = space or SPACE_OF[continentID]
+		if space == nil then return nil end
+		local cl, cr, ct, cb = RectOn(continentID, space)
+		if cl == nil or cr <= cl or cb <= ct then return nil end
+		local cw, ch = cr - cl, cb - ct
+		local artMask = GetArtMask(mapID)
+		if artMask ~= nil then
+			local l, r, t, b = RectOn(mapID, space)
+			if l ~= nil and r > l and b > t then
+				local shift = 0
+				local shifts = ART_SHIFTS[WildMaps:GetFlavor() or ""]
+				if shifts ~= nil and shifts[mapID] ~= nil then shift = shifts[mapID] * (b - t) end
+				return MASK_PATH .. artMask, l, t + shift, r - l, b - t
+			end
+		end
+		if mapID == continentID then return nil end
+		local left, right, top, bottom = RectOn(mapID, continentID)
+		if left == nil or right <= left or bottom <= top then return nil end
+		local highlight = GetHighlight(continentID, mapID, left, right, top, bottom)
+		if not highlight then return nil end
+		return MASK_PATH .. highlight.file, cl + highlight.x * cw, ct + highlight.y * ch, highlight.width * cw, highlight.height * ch
+	end,
 	MinimapLayer = MinimapLayer,
 	ResolveWorldArtFile = function(fileID, mapID) return base.ResolveWorldArtFile(fileID, mapID, true) end,
 	GetUndergroundArt = function(mapID)
